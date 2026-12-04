@@ -51,8 +51,6 @@
   }
   a.card:hover, a.card:focus-visible { border-color: var(--accent); transform: translateY(-2px); box-shadow: 0 6px 18px rgba(0,0,0,.06); outline: none; }
   .card h3 { font-size: 16px; margin: 0; display: flex; align-items: center; gap: 8px; }
-  .card h3 .arrow { margin-left: auto; color: var(--muted); font-weight: 400; transition: transform .15s, color .15s; }
-  a.card:hover .arrow { transform: translateX(3px); color: var(--accent); }
   .card p { margin: 0; color: var(--muted); font-size: 14px; }
   .card .meta { margin-top: auto; padding-top: 8px; font-size: 13px; color: var(--muted); display: flex; gap: 10px; flex-wrap: wrap; }
   .card .meta a { color: var(--muted); }
@@ -81,14 +79,6 @@
     <p class="lead">Hands-on apps, exam prep and small teaching projects for Data Science, Python, Cloud, Linux and AI. They're built to make technical concepts click through practice, visualization and gamification.</p>
   </header>
 
-  <section class="projects">
-    <div class="section-head">
-      <h2>Course projects</h2>
-      <p>Small, focused explainers used in class</p>
-    </div>
-    <div class="grid" id="project-list"></div>
-  </section>
-
   <section>
     <div class="section-head">
       <h2>Interactive educational apps</h2>
@@ -105,6 +95,14 @@
     <div class="grid" id="exam-list"></div>
   </section>
 
+  <section class="projects">
+    <div class="section-head">
+      <h2>Course projects</h2>
+      <p>Small, focused explainers used in class</p>
+    </div>
+    <div class="grid" id="project-list"></div>
+  </section>
+
   <footer>
     <p>Found a bug, have a feature idea, or want to suggest a new topic? Open an issue or pull request in any of the repositories.</p>
     <p><a href="https://github.com/mhoffmann-wbs">github.com/mhoffmann-wbs</a></p>
@@ -113,13 +111,14 @@
 </div>
 
 <script>
-  // Small projects living in this docs/ folder. To add one: create docs/<folder>/index.html and add a line here.
+  // Small projects living in this repo. To add one: create <folder>/index.html and add a line here.
   const PROJECTS = [
     { path: "rag-eval-flow/", title: "RAG Evaluation Flow", desc: "Step through how a retrieval-augmented generation system is evaluated, from test questions through the system under test to an LLM judge and the final scores." },
   ];
 
   const GH = "https://github.com/mhoffmann-wbs/";
   const PAGES = "https://mhoffmann-wbs.github.io/";
+  const SRC = GH + "mhoffmann-wbs.github.io/tree/main/";
 
   const APPS = [
     { repo: "StatLab101", title: "📊 StatLab101", desc: "An interactive statistics lab for building intuition around foundational statistical concepts, distributions, and hypothesis testing." },
@@ -145,11 +144,12 @@
   }
 
   render("project-list", PROJECTS, p => `
-    <a class="card" href="${esc(p.path)}">
+    <div class="card">
       <span class="tag project">Course project</span>
-      <h3>${esc(p.title)}<span class="arrow">→</span></h3>
+      <h3><a href="${esc(p.path)}">${esc(p.title)}</a></h3>
       <p>${esc(p.desc)}</p>
-    </a>`);
+      <div class="meta"><a href="${esc(p.path)}">Open app ↗</a><a href="${SRC + esc(p.path)}">Repository</a></div>
+    </div>`);
 
   render("app-list", APPS, a => `
     <div class="card">
