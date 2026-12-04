@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Markus Hoffmann · Learning Tools</title>
+<meta name="description" content="Interactive learning tools, exam preparation apps and small teaching projects for Data Science, Python, Cloud, Linux and AI.">
+<style>
+  :root {
+    --bg: #f7f7f5; --surface: #ffffff; --surface-2: #f0f0ec; --text: #1d1d1f; --muted: #5f6368;
+    --border: #d9d9d4; --accent: #2f5fd0; --accent-tint: #eaf0fc;
+    --teal: #0f7b6c; --teal-tint: #e6f4f1; --amber: #b4531a; --amber-tint: #fbefe7;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #121315; --surface: #1c1d20; --surface-2: #232428; --text: #e8e8ea; --muted: #a0a3a8;
+      --border: #34363b; --accent: #6f95ee; --accent-tint: #1b2440;
+      --teal: #3fb8a5; --teal-tint: #17302c; --amber: #e08a55; --amber-tint: #33231a;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #121315; --surface: #1c1d20; --surface-2: #232428; --text: #e8e8ea; --muted: #a0a3a8;
+    --border: #34363b; --accent: #6f95ee; --accent-tint: #1b2440;
+    --teal: #3fb8a5; --teal-tint: #17302c; --amber: #e08a55; --amber-tint: #33231a;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  a { color: var(--accent); }
+  .page { max-width: 1040px; margin: 0 auto; padding: 48px 16px 64px; }
+
+  header { margin-bottom: 40px; }
+  .eyebrow { font-size: 13px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin: 0 0 8px; }
+  h1 { font-size: clamp(28px, 5vw, 38px); line-height: 1.15; margin: 0 0 12px; letter-spacing: -0.02em; }
+  .lead { color: var(--muted); font-size: 17px; max-width: 680px; margin: 0; }
+
+  section { margin-top: 44px; }
+  .section-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+  h2 { font-size: 20px; margin: 0; letter-spacing: -0.01em; }
+  .section-head p { margin: 0; color: var(--muted); font-size: 14px; }
+
+  .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+  .card {
+    display: flex; flex-direction: column; gap: 6px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+    padding: 16px 18px; text-decoration: none; color: inherit;
+    transition: border-color .15s, transform .15s, box-shadow .15s;
+  }
+  a.card:hover, a.card:focus-visible { border-color: var(--accent); transform: translateY(-2px); box-shadow: 0 6px 18px rgba(0,0,0,.06); outline: none; }
+  .card h3 { font-size: 16px; margin: 0; display: flex; align-items: center; gap: 8px; }
+  .card h3 .arrow { margin-left: auto; color: var(--muted); font-weight: 400; transition: transform .15s, color .15s; }
+  a.card:hover .arrow { transform: translateX(3px); color: var(--accent); }
+  .card p { margin: 0; color: var(--muted); font-size: 14px; }
+  .card .meta { margin-top: auto; padding-top: 8px; font-size: 13px; color: var(--muted); display: flex; gap: 10px; flex-wrap: wrap; }
+  .card .meta a { color: var(--muted); }
+  .card .meta a:hover { color: var(--accent); }
+
+  .tag { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; }
+  .tag.project { background: var(--teal-tint); color: var(--teal); }
+  .tag.app { background: var(--accent-tint); color: var(--accent); }
+  .tag.exam { background: var(--amber-tint); color: var(--amber); }
+
+  .projects .card { border-left: 4px solid var(--teal); }
+  .empty { color: var(--muted); font-style: italic; }
+
+  .exam-cert { font-size: 13px; color: var(--text); }
+
+  footer { margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--border); color: var(--muted); font-size: 14px; }
+  footer p { margin: 0 0 6px; }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header>
+    <p class="eyebrow">Markus Hoffmann · WBS Coding School</p>
+    <h1>Interactive learning tools</h1>
+    <p class="lead">Hands-on apps, exam prep and small teaching projects for Data Science, Python, Cloud, Linux and AI. They're built to make technical concepts click through practice, visualization and gamification.</p>
+  </header>
+
+  <section class="projects">
+    <div class="section-head">
+      <h2>Course projects</h2>
+      <p>Small, focused explainers used in class</p>
+    </div>
+    <div class="grid" id="project-list"></div>
+  </section>
+
+  <section>
+    <div class="section-head">
+      <h2>Interactive educational apps</h2>
+      <p>Explore beyond static slides and textbooks</p>
+    </div>
+    <div class="grid" id="app-list"></div>
+  </section>
+
+  <section>
+    <div class="section-head">
+      <h2>Exam preparation apps</h2>
+      <p>Build confidence for industry certifications</p>
+    </div>
+    <div class="grid" id="exam-list"></div>
+  </section>
+
+  <footer>
+    <p>Found a bug, have a feature idea, or want to suggest a new topic? Open an issue or pull request in any of the repositories.</p>
+    <p><a href="https://github.com/mhoffmann-wbs">github.com/mhoffmann-wbs</a></p>
+  </footer>
+
+</div>
+
+<script>
+  // Small projects living in this docs/ folder. To add one: create docs/<folder>/index.html and add a line here.
+  const PROJECTS = [
+    { path: "rag-eval-flow/", title: "RAG Evaluation Flow", desc: "Step through how a retrieval-augmented generation system is evaluated, from test questions through the system under test to an LLM judge and the final scores." },
+  ];
+
+  const GH = "https://github.com/mhoffmann-wbs/";
+  const PAGES = "https://mhoffmann-wbs.github.io/";
+
+  const APPS = [
+    { repo: "StatLab101", title: "📊 StatLab101", desc: "An interactive statistics lab for building intuition around foundational statistical concepts, distributions, and hypothesis testing." },
+    { repo: "DataScienceEscapeRooms", title: "🧩 Data Science Escape Rooms", desc: "Gamified, puzzle-driven escape rooms where learners apply data science and analytical problem-solving skills to unlock each stage." },
+    { repo: "RAG_Explorer", title: "🤖 RAG Explorer", desc: "A simulated RAG chatbot. Switch pipeline components on and off, ask a question, and watch data flow from retrieval and reranking to the final answer." },
+  ];
+
+  const EXAMS = [
+    { repo: "PCEP_prep", cert: "PCEP™ Certified Entry-Level Python Programmer", certUrl: "https://pythoninstitute.org/pcep", desc: "Core Python syntax, data types, control flow & functions" },
+    { repo: "Tableau-DF_prep", cert: "Salesforce Certified Tableau Desktop Foundations", certUrl: "https://trailheadacademy.salesforce.com/certificate/exam-tableau-desktop-found---Analytics-101", desc: "Data connections, visual analytics, calculations & dashboards" },
+    { repo: "DP-900_prep", cert: "Microsoft Azure Data Fundamentals (DP-900)", certUrl: "https://learn.microsoft.com/en-us/credentials/certifications/azure-data-fundamentals/", desc: "Core data concepts, relational & non-relational data, analytics on Azure" },
+    { repo: "CCDV-F_prep", cert: "Claude Certified Developer – Foundations (CCDV-F)", certUrl: "https://anthropic-partners.skilljar.com/claude-certified-developer-foundations-certification", desc: "Claude API, prompt engineering, agents & workflows" },
+    { repo: "CLF-C02_prep", cert: "AWS Certified Cloud Practitioner (CLF-C02)", certUrl: "https://docs.aws.amazon.com/aws-certification/latest/cloud-practitioner-02/cloud-practitioner-02.html", desc: "Cloud concepts, security, AWS core services & billing" },
+    { repo: "AIF-C01_prep", cert: "AWS Certified AI Practitioner (AIF-C01)", certUrl: "https://docs.aws.amazon.com/aws-certification/latest/ai-practitioner-01", desc: "AI/ML fundamentals, generative AI & AWS AI services" },
+    { repo: "LE-010_prep", cert: "LPI Linux Essentials (010-200)", certUrl: "https://www.lpi.org/our-certifications/linux-essentials-overview/", desc: "Linux basics, command line, files & permissions, with a real Linux terminal in the browser" },
+  ];
+
+  const esc = s => s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+  function render(id, items, card) {
+    const el = document.getElementById(id);
+    el.innerHTML = items.length ? items.map(card).join("") : '<p class="empty">Nothing here yet.</p>';
+  }
+
+  render("project-list", PROJECTS, p => `
+    <a class="card" href="${esc(p.path)}">
+      <span class="tag project">Course project</span>
+      <h3>${esc(p.title)}<span class="arrow">→</span></h3>
+      <p>${esc(p.desc)}</p>
+    </a>`);
+
+  render("app-list", APPS, a => `
+    <div class="card">
+      <span class="tag app">App</span>
+      <h3><a href="${PAGES + a.repo}/">${esc(a.title)}</a></h3>
+      <p>${esc(a.desc)}</p>
+      <div class="meta"><a href="${PAGES + a.repo}/">Open app ↗</a><a href="${GH + a.repo}">Repository</a></div>
+    </div>`);
+
+  render("exam-list", EXAMS, e => `
+    <div class="card">
+      <span class="tag exam">Exam prep</span>
+      <h3><a href="${PAGES + e.repo}/">${esc(e.repo)}</a></h3>
+      <p class="exam-cert">${esc(e.cert)}</p>
+      <p>${esc(e.desc)}</p>
+      <div class="meta"><a href="${PAGES + e.repo}/">Open app ↗</a><a href="${GH + e.repo}">Repository</a><a href="${esc(e.certUrl)}">Certification ↗</a></div>
+    </div>`);
+</script>
+</body>
+</html>

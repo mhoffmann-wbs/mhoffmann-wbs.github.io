@@ -1,0 +1,1820 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RAG Evaluation Flow</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --surface: #ffffff; --surface-2: #f0f0ec; --text: #1d1d1f; --muted: #5f6368;
+    --border: #d9d9d4; --edge: #6b7280; --code-bg: #ececea;
+    --sut: #0f7b6c; --judge: #b4531a; --io: #2f5fd0; --neutral: #4b5563;
+    --sut-tint: #e6f4f1; --judge-tint: #fbefe7; --io-tint: #eaf0fc;
+    --accent: #2f5fd0; --loop: #7a3fc4;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #121315; --surface: #1c1d20; --surface-2: #232428; --text: #e8e8ea; --muted: #a0a3a8;
+      --border: #34363b; --edge: #8b919a; --code-bg: #2a2c31;
+      --sut: #3fb8a5; --judge: #e08a55; --io: #6f95ee; --neutral: #9aa0a8;
+      --sut-tint: #17302c; --judge-tint: #33231a; --io-tint: #1b2440;
+      --accent: #6f95ee; --loop: #b18cf0;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #121315; --surface: #1c1d20; --surface-2: #232428; --text: #e8e8ea; --muted: #a0a3a8;
+    --border: #34363b; --edge: #8b919a; --code-bg: #2a2c31;
+    --sut: #3fb8a5; --judge: #e08a55; --io: #6f95ee; --neutral: #9aa0a8;
+    --sut-tint: #17302c; --judge-tint: #33231a; --io-tint: #1b2440;
+    --accent: #6f95ee; --loop: #b18cf0;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  code { font: 0.86em/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+  a { color: var(--accent); }
+  .page { max-width: 1520px; margin: 0 auto; padding: 32px 16px 80px; }
+  h1 { font-size: 28px; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h2 { font-size: 20px; margin: 40px 0 12px; }
+  h3 { font-size: 16px; margin: 24px 0 8px; }
+  .lead { color: var(--muted); max-width: 820px; margin: 0 0 20px; }
+  /* Stage-dependent text: every stage's version sits in the same grid cell, only the active one is visible,
+     so each slot always has the height of its longest version and switching tabs never shifts the layout */
+  .stack { display: grid; }
+  .stack > .layer { grid-area: 1 / 1; visibility: hidden; }
+  .stack > .layer.on { visibility: visible; }
+
+  .bottomline { background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--sut); border-radius: 0 10px 10px 0; padding: 12px 16px; margin: 0 0 4px; font-size: 14px; }
+  .bottomline ul { margin: 2px 0 0; padding-left: 20px; }
+  .bottomline li + li { margin-top: 4px; }
+
+  /* Stage switcher */
+  .stagebar { position: sticky; top: 0; z-index: 20; background: var(--bg); padding: 10px 0; margin: 12px 0 8px; border-bottom: 1px solid var(--border); }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tabs button { display: flex; flex-direction: column; align-items: flex-start; border: 1px solid var(--border); background: var(--surface); color: var(--text);
+                 border-radius: 10px; padding: 6px 14px; cursor: pointer; font-size: 14px; font-weight: 600; text-align: left; }
+  .tabs button small { font-weight: 400; color: var(--muted); font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .tabs button[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .tabs button[aria-selected="true"] small { color: rgba(255,255,255,.85); }
+
+  /* Phase summary cards */
+  .phases { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+  .phase-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+  .phase-card b { display: block; margin-bottom: 4px; }
+  .phase-card span { color: var(--muted); font-size: 14px; }
+
+  /* Controls */
+  .controls { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; margin: 8px 0 16px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text);
+          border-radius: 999px; padding: 4px 10px; font-size: 13px; cursor: pointer; }
+  .chip i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+  .chip[aria-pressed="true"] { border-color: var(--text); }
+  .toggle-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); max-width: 100%; }
+  .toggle-group.off { visibility: hidden; }
+  .seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .seg button { border: 0; background: var(--surface); color: var(--text); padding: 4px 10px; font-size: 13px; cursor: pointer; }
+  .seg button + button { border-left: 1px solid var(--border); }
+  .seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+  .loop-hint { font-size: 13px; color: var(--muted); margin: -6px 0 14px; }
+  .loop-badge { display: inline-block; background: var(--surface); color: var(--muted); border: 1px solid var(--border); font-size: 10px; font-weight: 600; line-height: 14px; border-radius: 999px; padding: 0 5px; margin-right: 4px; }
+
+  /* Layout: flow + details */
+  .workspace { display: grid; grid-template-columns: minmax(0, max-content) minmax(420px, 1fr); gap: 20px; align-items: start; }
+  .flow-scroll { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+  .flow { position: relative; width: 870px; min-width: 100%; padding: 20px 48px 24px 12px; }
+  .flow svg.edges { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; z-index: 1; }
+  .edge-label {
+    position: absolute; transform: translate(-50%, -50%); background: var(--surface); color: var(--muted);
+    font-size: 12px; line-height: 1.3; padding: 2px 6px; border-radius: 4px; text-align: center; max-width: 120px;
+    pointer-events: none; transition: opacity .2s; z-index: 3;
+  }
+
+  .edge-label.side { max-width: none; white-space: nowrap; writing-mode: vertical-rl; padding: 6px 2px; }
+  .top { display: grid; justify-items: center; row-gap: 28px; margin-bottom: 28px; }
+  .phase { position: relative; border: 1px dashed var(--border); border-radius: 12px; padding: 40px 12px 20px; margin-bottom: 28px; background: var(--surface-2);
+           display: flex; flex-direction: column; }
+  /* Each phase box gets the height of its tallest stage (set in JS); shorter stages spread their rows evenly */
+  .phase > .grid { flex: 1; align-content: space-between; }
+  .phase:last-child { margin-bottom: 0; }
+  .phase > .phase-title { position: absolute; top: 10px; left: 14px; font-size: 13px; font-weight: 600; color: var(--muted); z-index: 3; background: var(--surface-2); padding: 0 4px; }
+  .grid { display: grid; column-gap: 10px; row-gap: 30px; align-items: center; }
+  .grid.c4 { grid-template-columns: repeat(4, auto); justify-content: space-between; }
+  .grid.c2 { grid-template-columns: repeat(2, auto); justify-content: space-around; }
+
+  .node {
+    justify-self: center; position: relative; z-index: 2;
+    max-width: 300px; padding: 8px 14px; text-align: center; font-size: 13.5px; line-height: 1.35;
+    background: var(--surface); color: var(--text); border: 2.5px solid var(--neutral); border-radius: 8px;
+    cursor: pointer; transition: opacity .2s, box-shadow .15s, transform .15s;
+  }
+  .node .fn { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; font-weight: 600; display: block; white-space: nowrap; }
+  .node .sub { color: var(--muted); font-size: 12.5px; display: block; }
+  .node:hover { transform: translateY(-1px); box-shadow: 0 3px 10px rgba(0,0,0,.12); }
+  .node:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .node.selected { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 35%, transparent); }
+  .node.sut { border-color: var(--sut); background: var(--sut-tint); }
+  .node.judge { border-color: var(--judge); background: var(--judge-tint); }
+  .node.io { border-color: var(--io); background: var(--io-tint); }
+  .node.pill { border-radius: 999px; }
+  .node.store { border-radius: 18px / 10px; border-top-width: 6px; }
+  .node.file { border-radius: 2px 14px 2px 14px; }
+  .node.decision { border-style: dashed; border-radius: 14px; }
+  .node.decision::before { content: "?"; position: absolute; top: -11px; right: -11px; width: 22px; height: 22px; border-radius: 50%;
+    background: currentColor; font-weight: 700; font-size: 13px; line-height: 22px; text-align: center; }
+  .node.decision.sut::before { background: var(--sut); color: #fff; }
+  .node.decision.judge::before { background: var(--judge); color: #fff; }
+  .node[data-loop]::after { content: "↻ " attr(data-loop); position: absolute; top: -8px; left: 8px; background: var(--surface); color: var(--muted);
+    border: 1px solid var(--border); font-size: 10px; font-weight: 600; line-height: 14px; padding: 0 5px; border-radius: 999px; }
+  .dim { opacity: 0.18; }
+
+  /* Details panel */
+  .details { position: sticky; top: 84px; max-height: min(560px, calc(100vh - 100px)); overflow: hidden; display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+  .details .empty { color: var(--muted); font-size: 14px; }
+  .details h3 { margin: 0 0 6px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 15px; overflow-wrap: anywhere; }
+  .details .tag { display: inline-block; align-self: flex-start; font-size: 12px; border-radius: 4px; padding: 1px 7px; color: #fff; margin-bottom: 10px; }
+  .details dl { margin: 0; display: flex; flex-direction: column; flex: 1; min-height: 0; }
+  .details dd.code-dd { flex: 1; min-height: 0; display: flex; }
+  .details dt { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-top: 8px; }
+  .details dd { margin: 2px 0 0; font-size: 14px; }
+  .details .close { display: none; }
+
+  /* Tables */
+  .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  tr:last-child td { border-bottom: 0; }
+  th { background: var(--surface-2); font-size: 13px; }
+  td.c, th.c { text-align: center; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  details.file { margin-bottom: 10px; }
+  details.file summary { cursor: pointer; padding: 8px 2px; font-weight: 600; }
+  details.file summary .role { color: var(--muted); font-weight: 400; }
+  .metrics td.dot { font-size: 18px; line-height: 1; color: var(--accent); }
+  .metrics .hl { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+  .metrics th.col { cursor: pointer; }
+  .metrics tr.watch td:first-child { box-shadow: inset 4px 0 0 var(--loop); }
+  .metrics .watch-tag.off { visibility: hidden; }
+  .watch-tag { display: inline-block; margin-left: 6px; font-size: 11px; font-weight: 700; color: #fff; background: var(--loop); border-radius: 4px; padding: 0 6px; vertical-align: 1px; }
+  .compare th.stage-col { cursor: pointer; }
+  .compare .cur { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  .compare th.cur { color: var(--accent); }
+  .results td.sbest { color: var(--sut); font-weight: 600; }
+  .results td.gbest { font-weight: 800; }
+  .results td.gbest span { border-bottom: 2px solid currentColor; padding-bottom: 1px; }
+  .results tbody { border-top: 2px solid var(--border); cursor: pointer; }
+  .results tbody:not(.cur) td { opacity: .45; }
+  .results tbody:not(.cur):hover td { opacity: .75; }
+  .results tbody.cur td { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+  .results tbody.cur td.stage { box-shadow: inset 4px 0 0 var(--accent); }
+  .results td.stage { font-weight: 600; white-space: nowrap; vertical-align: middle; }
+  .results th .watch-tag.off { visibility: hidden; }
+  .results .rng { display: block; font-size: 11px; color: var(--muted); font-weight: 400; }
+  /* Per-question heatmap */
+  .heat { border-collapse: separate; border-spacing: 2px; font-size: 13px; }
+  .heat th, .heat td { border: 0; padding: 7px 8px; }
+  .heat thead th { background: none; text-align: center; white-space: nowrap; }
+  .heat th.stg { cursor: pointer; color: var(--muted); border-bottom: 2px solid var(--border); }
+  .heat th.stg.cur { color: var(--accent); border-bottom-color: var(--accent); }
+  .heat th.cfg { font-weight: 500; color: var(--muted); font-size: 12px; }
+  .heat th.cfg.cur { color: var(--text); }
+  .heat tbody th { background: none; text-align: left; font-weight: 500; white-space: nowrap; font-size: 13px; }
+  .heat td { text-align: center; font-variant-numeric: tabular-nums; border-radius: 4px; min-width: 64px; cursor: default; }
+  .heat td.cur { --l: 0px; --r: 0px; --t: 0px; --b: 0px;
+    box-shadow: inset var(--l) 0 0 var(--text), inset calc(-1 * var(--r)) 0 0 var(--text), inset 0 var(--t) 0 var(--text), inset 0 calc(-1 * var(--b)) 0 var(--text); }
+  .heat td.cur.cl { --l: 2px; }
+  .heat td.cur.cr { --r: 2px; }
+  .heat td.cur.ct { --t: 2px; }
+  .heat td.cur.cb { --b: 2px; }
+  .heat-legend { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+  .heat-legend i { display: inline-block; width: 140px; height: 10px; border-radius: 3px; }
+  .heat-tip { position: fixed; z-index: 40; pointer-events: none; max-width: 340px; background: var(--surface); color: var(--text);
+              border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 13px; line-height: 1.45; box-shadow: 0 6px 20px rgba(0,0,0,.2); }
+  .heat-tip[hidden] { display: none; }
+  .heat-tip .muted { color: var(--muted); }
+  .hint { color: var(--muted); font-size: 13px; margin: 6px 0 10px; }
+  .note { border-left: 3px solid var(--judge); padding: 6px 12px; background: var(--surface); border-radius: 0 8px 8px 0; font-size: 14px; margin-top: 14px; }
+  ul.outputs li { margin-bottom: 8px; }
+  pre.code { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; overflow-x: auto;
+             font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; margin: 0 0 8px; }
+  .details pre.code { font-size: 11.5px; line-height: 1.45; padding: 10px 12px; margin-top: 4px; background: var(--surface-2); flex: 1; min-height: 120px; overflow: auto; margin-bottom: 0; }
+  .t-k { color: var(--io); font-weight: 600; }
+  .t-s { color: var(--sut); }
+  .t-c { color: var(--muted); font-style: italic; }
+
+  @media (max-width: 1320px) {
+    .workspace { grid-template-columns: minmax(0, 1fr); }
+    .details { position: fixed; left: 12px; right: 12px; bottom: 12px; top: auto; max-height: 55vh; z-index: 30;
+               box-shadow: 0 10px 30px rgba(0,0,0,.25); display: none; }
+    .details.open { display: flex; }
+    .details .close { display: block; position: absolute; top: 8px; right: 10px; border: 0; background: none; color: var(--muted); font-size: 22px; cursor: pointer; }
+  }
+  @media (max-width: 640px) {
+    .stagebar { position: static; }
+    .tabs button { flex: 1 1 45%; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>RAG Evaluation Flow</h1>
+  <div class="lead stack" id="lead"></div>
+
+
+  <div class="stagebar">
+    <div class="tabs" id="tabs" role="tablist">
+      <button role="tab" data-stage="baseline">1 · Baseline<small>4_evaluation</small></button>
+      <button role="tab" data-stage="chunking">2 · Chunking<small>5_chunking_strategy</small></button>
+      <button role="tab" data-stage="reranking">3 · Reranking<small>6_rerank</small></button>
+      <button role="tab" data-stage="rewriting">4 · Query rewriting<small>7_rewrite</small></button>
+    </div>
+  </div>
+
+  <h2>The run, in three phases</h2>
+  <div class="phases" id="phases"></div>
+
+  <h2>Flowchart</h2>
+  <p class="hint">Click any box for its file, code and what it does. Click a legend chip to highlight one group, and use the switches to trace a single path through the branches.</p>
+  <div class="controls">
+    <div class="legend" id="legend">
+      <button class="chip" data-cat="sut" aria-pressed="false"><i style="background:var(--sut)"></i>System under test (<code>src/</code>)</button>
+      <button class="chip" data-cat="judge" aria-pressed="false"><i style="background:var(--judge)"></i>Ragas judge</button>
+      <button class="chip" data-cat="io" aria-pressed="false"><i style="background:var(--io)"></i>Data and files</button>
+    </div>
+    <div class="toggle-group">Index cached on disk?
+      <span class="seg" data-switch="cached"><button data-v="all" aria-pressed="true">both</button><button data-v="yes" aria-pressed="false">yes</button><button data-v="no" aria-pressed="false">no</button></span>
+    </div>
+    <div class="toggle-group">Hitting rate limits?
+      <span class="seg" data-switch="rate"><button data-v="all" aria-pressed="true">both</button><button data-v="yes" aria-pressed="false">yes</button><button data-v="no" aria-pressed="false">no</button></span>
+    </div>
+    <div class="toggle-group off" id="hydeSwitch">HyDE pass?
+      <span class="seg" data-switch="hyde"><button data-v="all" aria-pressed="true">both</button><button data-v="yes" aria-pressed="false">yes</button><button data-v="no" aria-pressed="false">no</button></span>
+    </div>
+  </div>
+  <div class="loop-hint stack" id="loopHint"></div>
+
+  <div class="workspace">
+    <div class="flow-scroll">
+      <div class="flow" id="flow">
+        <svg class="edges" id="edges" aria-hidden="true">
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0,0 L10,5 L0,10 z" style="fill: var(--edge)"/>
+            </marker>
+          </defs>
+        </svg>
+        <div id="flowBody"></div>
+      </div>
+    </div>
+
+    <aside class="details" id="details" aria-live="polite"></aside>
+  </div>
+
+  <div class="note stack" id="stageNote"></div>
+
+  <h2>Latest results</h2>
+  <p class="hint" id="resultsHint"></p>
+  <div class="table-wrap"><table class="results" id="results"></table></div>
+  <div class="hint stack" id="resultsTakeaway"></div>
+
+  <h2>Per question</h2>
+  <p class="hint">The averages above hide which questions drive the differences. Each cell is one question under one configuration, averaged over the five runs; hover it for the five individual scores. The current stage's columns are outlined; click a stage header to switch to it.</p>
+  <div class="controls">
+    <div class="toggle-group">Metric
+      <span class="seg" id="heatMetric"><button data-m="0" aria-pressed="false">faithfulness</button><button data-m="1" aria-pressed="true">answer_correctness</button><button data-m="2" aria-pressed="false">context_precision</button><button data-m="3" aria-pressed="false">context_recall</button></span>
+    </div>
+    <span class="heat-legend">0.0 <i id="heatLegend"></i> 1.0</span>
+  </div>
+  <div class="table-wrap"><table class="heat" id="heat"></table></div>
+  <div class="heat-tip" id="heatTip" hidden></div>
+
+  <h2>Bottom line</h2>
+  <section class="bottomline" aria-label="Bottom line">
+    <span class="hint">From 5 full runs with 6 questions each.</span>
+    <ul>
+      <li><b>Best pipeline:</b> 1024 / 200 chunks, retrieve 10 chunks and rerank down to 2. Against the baseline (512 / 50, top 2, no reranker), answer correctness rises from 0.37 to 0.54, context recall from 0.32 to 0.60 and context precision from 0.30 to 0.42.</li>
+      <li><b>HyDE isn't worth it here:</b> context recall rises a little (0.59 → 0.64), but faithfulness drops (0.92 → 0.85), answer correctness doesn't move, and every question costs an extra LLM call.</li>
+      <li><b>Mind the noise:</b> the same pipeline scores up to 0.05 differently from one run to the next, because the chatbot and the judge are both LLMs. A single run can show a "gain" that disappears when you repeat it: run several times and compare the ranges.</li>
+      <li><b>Your mileage will vary:</b> 6 questions about one book is a small test set. The method transfers to your own project; these exact numbers don't.</li>
+    </ul>
+  </section>
+
+  <h2>How the four stages build on each other</h2>
+  <p class="hint">Each stage changes one part of the pipeline and keeps the rest. Click a column header to switch to that stage.</p>
+  <div class="table-wrap"><table class="compare" id="compare">
+    <thead><tr><th></th>
+      <th class="stage-col" data-stage="baseline">1 · Baseline</th>
+      <th class="stage-col" data-stage="chunking">2 · Chunking</th>
+      <th class="stage-col" data-stage="reranking">3 · Reranking</th>
+      <th class="stage-col" data-stage="rewriting">4 · Query rewriting</th></tr></thead>
+    <tbody>
+      <tr><th>Function</th><td><code>evaluate_baseline()</code></td><td><code>evaluate_chunking_strategies()</code></td><td><code>evaluate_reranker_strategies()</code></td><td><code>evaluate_query_rewriting()</code></td></tr>
+      <tr><th>Configs tested</th><td>1, from <code>src/config.py</code></td><td>3, from <code>CHUNKING_STRATEGY_CONFIGS</code></td><td>3, from <code>RERANKER_CONFIGS</code></td><td>2: <code>use_hyde</code> False, True</td></tr>
+      <tr><th>Vector index</th><td>512 / 50</td><td>one per config: 512/50, 768/115, 1024/200</td><td>1024 / 200 (chunking winner), built once</td><td>1024 / 200, built once</td></tr>
+      <tr><th>Retrieval</th><td>top 2 (<code>SIMILARITY_TOP_K</code>)</td><td>top 2</td><td>top <code>retriever_k</code>: 10, 10, 20</td><td>top 10 (<code>BEST_RERANKER_STRATEGY</code>)</td></tr>
+      <tr><th>Reranker</th><td>none</td><td>none</td><td>cross-encoder keeps <code>reranker_n</code>: 2, 5, 5</td><td>cross-encoder keeps 2</td></tr>
+      <tr><th>Query rewriting</th><td>none</td><td>none</td><td>none</td><td>HyDE on the second pass</td></tr>
+      <tr><th>Query engine</th><td><code>index.as_query_engine()</code></td><td><code>index.as_query_engine()</code></td><td><code>RetrieverQueryEngine</code></td><td><code>RetrieverQueryEngine</code>, wrapped in <code>TransformQueryEngine</code> for HyDE</td></tr>
+      <tr><th>Chatbot LLM calls per question</th><td>1</td><td>1 per config</td><td>1 per config</td><td>1 without HyDE, 2 with</td></tr>
+      <tr><th>Columns added before saving</th><td><code>chunk_size</code>, <code>chunk_overlap</code></td><td><code>chunk_size</code>, <code>chunk_overlap</code></td><td>+ <code>retriever_k</code>, <code>reranker_n</code></td><td>+ <code>use_hyde</code></td></tr>
+      <tr><th>Output prefix</th><td><code>baseline_evaluation</code></td><td><code>chunking_evaluation</code></td><td><code>reranker_evaluation</code></td><td><code>query_rewrite_evaluation</code></td></tr>
+      <tr><th>Metric to watch</th><td>all four, as the reference</td><td><code>context_recall</code>, <code>context_precision</code></td><td><code>context_precision</code></td><td><code>context_recall</code></td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>Which Dataset columns each metric reads</h2>
+  <div class="hint stack" id="metricsHint"></div>
+  <div class="table-wrap"><table class="metrics" id="metrics">
+    <thead><tr><th>Metric</th><th>Stage</th><th class="c col" data-col="2">question</th><th class="c col" data-col="3">answer</th><th class="c col" data-col="4">contexts</th><th class="c col" data-col="5">ground_truth</th><th>Low score means</th></tr></thead>
+    <tbody>
+      <tr data-metric="faithfulness"><td><b>Faithfulness</b></td><td>Generation</td><td class="c dot">●</td><td class="c dot">●</td><td class="c dot">●</td><td class="c"></td><td>The answer claims things the retrieved chunks don't support (hallucination).</td></tr>
+      <tr data-metric="answer_correctness"><td><b>AnswerCorrectness</b></td><td>Generation</td><td class="c dot">●</td><td class="c dot">●</td><td class="c"></td><td class="c dot">●</td><td>The answer differs from the ground truth in facts or meaning. Also uses the embeddings.</td></tr>
+      <tr data-metric="context_precision"><td><b>ContextPrecision</b></td><td>Retrieval</td><td class="c dot">●</td><td class="c"></td><td class="c dot">●</td><td class="c dot">●</td><td>Many retrieved chunks were irrelevant or ranked badly.</td></tr>
+      <tr data-metric="context_recall"><td><b>ContextRecall</b></td><td>Retrieval</td><td class="c dot">●</td><td class="c"></td><td class="c dot">●</td><td class="c dot">●</td><td>The retriever missed information needed for the ground truth.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>Outputs</h2>
+  <div class="stack" id="outputs"></div>
+
+  <h2>Components by file</h2>
+
+  <details class="file"><summary><code>evaluate.py</code> <span class="role">· entry point</span></summary>
+    <div class="table-wrap"><table>
+      <tr><th>Function</th><th>What it does</th></tr>
+      <tr><td><code>if __name__ == "__main__"</code></td><td>Runs one stage at a time; the other three imports and calls are commented out. Right now Stage 4, <code>evaluate_query_rewriting()</code>, is active. The test lab's equivalent of <code>main.py</code>.</td></tr>
+    </table></div>
+  </details>
+
+  <details class="file"><summary><code>evaluation/evaluation_engine.py</code> <span class="role">· one orchestrator per stage</span></summary>
+    <div class="table-wrap"><table>
+      <tr><th>Function</th><th>Stage</th><th>What it does</th></tr>
+      <tr><td><code>evaluate_baseline()</code></td><td>1 · notebook 4</td><td>Loads the chatbot's LLM and embedder and the questions, gets the index, builds a query engine, generates the QA dataset, loads the judge, evaluates, tags results with chunk settings, saves.</td></tr>
+      <tr><td><code>evaluate_chunking_strategies()</code></td><td>2 · notebook 5</td><td>Loads the judge once, then loops over <code>CHUNKING_STRATEGY_CONFIGS</code>: one index, query engine, QA dataset and evaluation per config. Concatenates all results and saves them.</td></tr>
+      <tr><td><code>evaluate_reranker_strategies()</code></td><td>3 · notebook 6</td><td>Builds one index with <code>src/config.py</code> chunk settings, then loops over <code>RERANKER_CONFIGS</code>: retriever with <code>retriever_k</code>, <code>SentenceTransformerRerank</code> with <code>reranker_n</code>, combined in a <code>RetrieverQueryEngine</code>.</td></tr>
+      <tr><td><code>evaluate_query_rewriting()</code></td><td>4 · notebook 7</td><td>Builds the retriever + reranker from <code>BEST_RERANKER_STRATEGY</code> and runs it twice: as-is, and wrapped in a <code>TransformQueryEngine</code> with <code>HyDEQueryTransform</code>.</td></tr>
+    </table></div>
+  </details>
+
+  <details class="file"><summary><code>evaluation/evaluation_helper_functions.py</code> <span class="role">· helpers, shared by all stages</span></summary>
+    <div class="table-wrap"><table>
+      <tr><th>Function</th><th>Returns</th><th>What it does</th></tr>
+      <tr><td><code>get_evaluation_data()</code></td><td><code>(questions, ground_truths)</code></td><td>Splits <code>EVALUATION_DATA</code> into two parallel lists.</td></tr>
+      <tr><td><code>get_or_build_index(chunk_size, chunk_overlap, embed_model)</code></td><td><code>VectorStoreIndex</code></td><td>Loads <code>evaluation_vector_stores/vs_chunk_{size}_overlap_{overlap}</code> if it exists; otherwise reads <code>DATA_PATH</code>, splits with <code>SentenceSplitter</code>, embeds, and persists. Kept apart from the chatbot's own store.</td></tr>
+      <tr><td><code>generate_qa_dataset(query_engine, questions, ground_truths)</code></td><td><code>datasets.Dataset</code></td><td>Queries the engine once per question, keeps the answer text and the text of each retrieved <code>source_node</code>, and builds <code>response_data</code> into a Hugging Face <code>Dataset</code>. Works with any query engine, which is why stages 3 and 4 can reuse it.</td></tr>
+      <tr><td><code>evaluate_without_rate_limit(qa_dataset, ragas_llm, ragas_embeddings)</code></td><td><code>pd.DataFrame</code></td><td>One <code>ragas.evaluate()</code> call over the whole dataset. Fast, but bursts requests in parallel.</td></tr>
+      <tr><td><code>evaluate_with_rate_limit(qa_dataset, ragas_llm, ragas_embeddings)</code></td><td><code>pd.DataFrame</code></td><td>Wraps each row in a one-row <code>Dataset</code>, evaluates it, sleeps <code>SLEEP_PER_EVALUATION</code> seconds, and concatenates the partial DataFrames. <i>Currently only defined in notebook 4 (section 6.2), not in this file yet.</i></td></tr>
+      <tr><td><code>save_results(results_df, filename_prefix)</code></td><td><code>None</code> (writes 2 CSVs)</td><td>Writes the per-question CSV, then averages numeric columns grouped by whichever parameter columns exist (<code>chunk_size</code>, <code>chunk_overlap</code>, <code>retriever_k</code>, <code>reranker_n</code>, <code>use_hyde</code>) into the summary CSV.</td></tr>
+    </table></div>
+  </details>
+
+  <details class="file"><summary><code>evaluation/evaluation_model_loader.py</code> <span class="role">· judge</span></summary>
+    <div class="table-wrap"><table>
+      <tr><th>Function</th><th>Returns</th><th>What it does</th></tr>
+      <tr><td><code>initialise_evaluation_llm()</code></td><td>llama_index <code>Anthropic</code></td><td>Reads <code>ANTHROPIC_API_KEY</code> from <code>.env</code> and creates the judge model with its own model, token and effort settings.</td></tr>
+      <tr><td><code>load_ragas_models()</code></td><td><code>(LlamaIndexLLMWrapper, HuggingFaceEmbeddings)</code></td><td>Wraps the judge for <code>ragas</code> with <code>bypass_temperature=True</code> and loads the embedding model the metrics use.</td></tr>
+    </table></div>
+  </details>
+
+  <details class="file"><summary><code>src/</code> <span class="role">· reused, the system under test</span></summary>
+    <div class="table-wrap"><table>
+      <tr><th>Component</th><th>What it does</th></tr>
+      <tr><td><code>initialise_llm()</code>, <code>get_embedding_model()</code></td><td>The chatbot's own LLM and embedder from <code>src/model_loader.py</code>, so the test measures the real product. In stage 4 the same LLM also writes HyDE's hypothetical answers.</td></tr>
+      <tr><td><code>CHUNK_SIZE</code>, <code>CHUNK_OVERLAP</code>, <code>SIMILARITY_TOP_K</code>, <code>DATA_PATH</code></td><td>Settings from <code>src/config.py</code>. Notebook 5 tells you to put the chunking winner here before running stage 3. The baseline ran with the original 512 / 50; stages 3 and 4 ran with the winner, 1024 / 200.</td></tr>
+    </table></div>
+  </details>
+
+  <details class="file"><summary><code>llama_index</code> components <span class="role">· new in stages 3 and 4</span></summary>
+    <div class="table-wrap"><table>
+      <tr><th>Class</th><th>Stage</th><th>What it does</th></tr>
+      <tr><td><code>SentenceTransformerRerank</code></td><td>3, 4</td><td>A node postprocessor that scores each retrieved chunk against the question with a cross-encoder and keeps the best <code>top_n</code>.</td></tr>
+      <tr><td><code>RetrieverQueryEngine.from_args()</code></td><td>3, 4</td><td>Builds a query engine from an explicit retriever plus <code>node_postprocessors</code>. <code>index.as_query_engine()</code> can't take a reranker this way.</td></tr>
+      <tr><td><code>HyDEQueryTransform</code></td><td>4</td><td>Asks the LLM for a hypothetical answer and adds it to the query's embedding strings; with <code>include_original=True</code> the original question stays in too.</td></tr>
+      <tr><td><code>TransformQueryEngine</code></td><td>4</td><td>Runs a query transform before handing the query to another engine, here the retriever + reranker engine.</td></tr>
+    </table></div>
+  </details>
+
+  <details class="file"><summary><code>evaluation/evaluation_config.py</code> <span class="role">· settings</span></summary>
+    <div class="table-wrap"><table>
+      <tr><th>Setting</th><th>Stage</th><th>Value / purpose</th></tr>
+      <tr><td><code>EVALUATION_LLM_MODEL</code>, <code>_MAX_NEW_TOKENS</code>, <code>_EFFORT</code></td><td>all</td><td>Judge settings: <code>claude-haiku-5-5</code>, 4096 tokens, low effort.</td></tr>
+      <tr><td><code>EVALUATION_EMBEDDING_MODEL_NAME</code></td><td>all</td><td><code>BAAI/bge-large-en-v1.5</code>, cached in <code>evaluation_embedding_models/</code>.</td></tr>
+      <tr><td><code>EVALUATION_METRICS</code></td><td>all</td><td>The four ragas metric objects passed to every <code>evaluate()</code> call.</td></tr>
+      <tr><td><code>*_PATH</code>, <code>SLEEP_PER_EVALUATION</code>, <code>SLEEP_PER_QUESTION</code></td><td>all</td><td>Result and vector-store folders; pauses of 5 s per evaluated row and 2 s per question (the latter is commented out in <code>generate_qa_dataset</code>).</td></tr>
+      <tr><td><code>CHUNKING_STRATEGY_CONFIGS</code></td><td>2</td><td><code>[{size: 512, overlap: 50}, {size: 768, overlap: 115}, {size: 1024, overlap: 200}]</code></td></tr>
+      <tr><td><code>RERANKER_MODEL_NAME</code></td><td>3, 4</td><td><code>cross-encoder/ms-marco-MiniLM-L-6-v2</code>, downloaded on the first run.</td></tr>
+      <tr><td><code>RERANKER_CONFIGS</code></td><td>3</td><td><code>retriever_k → reranker_n</code>: 10 → 2, 10 → 5, 20 → 5.</td></tr>
+      <tr><td><code>BEST_RERANKER_STRATEGY</code></td><td>4</td><td><code>{retriever_k: 10, reranker_n: 2}</code>. Meant to hold the winner of stage 3.</td></tr>
+    </table></div>
+  </details>
+
+  <details class="file"><summary><code>evaluation/evaluation_questions.py</code> <span class="role">· test data</span></summary>
+    <div class="table-wrap"><table>
+      <tr><th>Constant</th><th>What it holds</th></tr>
+      <tr><td><code>EVALUATION_DATA: list[dict]</code></td><td>Six question and ground-truth pairs. Only the first is active by default to save API credits; the rest, including the out-of-domain "capital of Germany" check, are commented out. The results on this page come from a full run with all six uncommented.</td></tr>
+    </table></div>
+    <p class="hint">Each entry is a dict with exactly two string keys, <code>question</code> and <code>ground_truth</code>:</p>
+<pre class="code"><span class="t-k">EVALUATION_DATA</span>: list[dict[str, str]] = [
+    {
+        <span class="t-s">"question"</span>: <span class="t-s">"Who is Alice and what is her sister doing at the "</span>
+                    <span class="t-s">"beginning of the story?"</span>,
+
+        <span class="t-s">"ground_truth"</span>: <span class="t-s">"Alice is a young girl who goes on an adventure. "</span>
+                        <span class="t-s">"Her sister is sitting on the bank by her, reading "</span>
+                        <span class="t-s">"a book, but Alice finds it uninteresting because "</span>
+                        <span class="t-s">"it has no pictures or conversations."</span>,
+    },
+    <span class="t-c"># {</span>
+    <span class="t-c">#     "question": "What is the capital of Germany?",</span>
+    <span class="t-c">#     "ground_truth": "The story of Alice's Adventures in Wonderland does "</span>
+    <span class="t-c">#                     "not contain information about the capital "</span>
+    <span class="t-c">#                     "of Germany.",</span>
+    <span class="t-c"># },</span>
+    <span class="t-c"># ... 4 more commented-out pairs: uncomment all six for a full run</span>
+]</pre>
+    <p class="hint"><code>get_evaluation_data()</code> turns this into <code>questions = ["Who is Alice …", …]</code> and <code>ground_truths = ["Alice is a young girl …", …]</code>. The out-of-domain question checks that the chatbot admits it doesn't know instead of answering from general knowledge.</p>
+  </details>
+</div>
+
+<script>
+(() => {
+  const H = "evaluation/evaluation_helper_functions.py";
+  const M = "evaluation/evaluation_model_loader.py";
+  const E = "evaluation/evaluation_engine.py";
+  const C = "evaluation/evaluation_config.py";
+  const CAT = { sut: ["System under test", "var(--sut)"], judge: ["Ragas judge", "var(--judge)"], io: ["Data and files", "var(--io)"], none: ["Entry point", "var(--neutral)"] };
+  const METRICS = ["faithfulness", "answer_correctness", "context_precision", "context_recall"];
+
+  // Every score on this page: five full runs with all 6 questions, per stage and config in page order.
+  // q[question][run][metric]; null = ragas couldn't score it.
+  const RUNDATA = /*RUNDATA*/{"runs":["run_1","run_2","run_3","run_4","run_5"],"stages":{"baseline":[{"p":[512,50],"q":[[[1.0,0.264,0.0,0.333],[0.833,0.368,0.0,0.5],[0.933,0.319,0.0,0.5],[0.947,0.292,0.0,0.333],[0.667,0.418,0.0,0.333]],[[0.857,0.166,0.0,0.0],[1.0,0.166,0.0,0.0],[1.0,0.164,0.0,0.0],[1.0,0.168,0.0,0.0],[1.0,0.176,0.0,0.0]],[[1.0,0.324,1.0,0.5],[1.0,0.599,1.0,0.5],[1.0,0.436,1.0,0.5],[1.0,0.436,1.0,0.5],[1.0,0.469,0.0,0.5]],[[0.821,0.332,1.0,0.0],[0.882,0.441,1.0,0.0],[0.889,0.399,1.0,0.0],[0.818,0.387,1.0,0.0],[0.857,0.456,1.0,0.0]],[[0.6,0.42,0.0,1.0],[0.8,0.425,0.0,1.0],[0.6,0.421,0.0,1.0],[1.0,0.559,0.0,1.0],[0.857,0.48,0.0,1.0]],[[0.667,0.531,0.0,0.0],[0.667,0.433,0.0,0.0],[1.0,0.454,0.0,0.0],[1.0,0.433,0.0,0.0],[0.667,0.307,0.0,0.0]]]}],"chunking":[{"p":[512,50],"q":[[[0.9,0.312,0.0,0.5],[1.0,0.262,0.0,0.333],[0.882,0.307,0.0,0.5],[0.933,0.327,0.0,0.333],[0.75,0.376,0.0,0.5]],[[1.0,0.163,0.0,0.0],[1.0,0.158,0.0,0.0],[1.0,0.17,0.0,0.0],[1.0,0.167,0.0,0.0],[1.0,0.163,0.0,0.0]],[[1.0,0.338,1.0,0.5],[1.0,0.322,1.0,0.5],[1.0,0.322,1.0,0.5],[1.0,0.459,1.0,0.5],[1.0,0.311,1.0,0.5]],[[1.0,0.315,1.0,0.0],[0.9,0.288,1.0,0.0],[0.895,0.418,1.0,0.0],[0.778,0.304,1.0,0.0],[0.905,0.344,1.0,0.0]],[[0.857,0.363,0.0,1.0],[0.667,0.505,0.0,1.0],[0.8,0.423,0.0,1.0],[0.833,0.547,0.0,0.0],[0.667,0.425,0.0,1.0]],[[1.0,0.468,0.0,0.0],[0.667,0.482,0.0,0.0],[1.0,0.396,0.0,0.25],[1.0,0.319,0.0,0.5],[0.667,0.457,0.0,0.5]]]},{"p":[768,115],"q":[[[0.8,0.331,0.0,0.5],[0.929,0.327,0.0,0.5],[0.778,0.388,0.0,0.5],[0.917,0.413,0.0,0.5],[0.923,0.327,0.0,0.5]],[[1.0,0.171,0.0,0.0],[1.0,0.167,0.0,0.0],[1.0,0.165,0.0,0.0],[1.0,0.157,0.0,0.0],[1.0,0.162,0.0,0.0]],[[1.0,0.167,0.0,0.0],[1.0,0.144,0.0,0.0],[1.0,0.162,0.0,0.0],[0.857,0.147,0.0,0.0],[0.857,0.144,0.0,0.0]],[[0.682,0.552,1.0,1.0],[0.741,0.316,1.0,1.0],[0.818,0.42,1.0,1.0],[0.8,0.53,1.0,1.0],[0.812,0.472,1.0,1.0]],[[1.0,0.63,0.0,1.0],[0.667,0.376,0.0,1.0],[0.6,0.431,0.0,1.0],[0.75,0.835,0.0,1.0],[0.75,0.835,0.0,1.0]],[[1.0,0.75,0.0,0.0],[1.0,0.752,0.0,0.0],[0.8,0.597,1.0,0.0],[1.0,0.693,0.0,0.0],[1.0,0.755,0.0,0.0]]]},{"p":[1024,200],"q":[[[1.0,0.313,0.0,0.5],[1.0,0.269,0.0,0.5],[0.857,0.286,0.0,0.5],[1.0,0.464,0.0,0.5],[0.667,0.362,0.0,0.5]],[[1.0,0.34,0.0,0.0],[1.0,0.147,0.0,0.0],[1.0,0.16,0.0,0.0],[1.0,0.156,0.0,0.0],[1.0,0.155,0.0,0.0]],[[1.0,0.317,1.0,0.5],[1.0,0.325,0.0,0.5],[0.857,0.428,1.0,0.5],[1.0,0.329,1.0,0.5],[1.0,0.925,1.0,0.5]],[[0.842,0.528,1.0,1.0],[0.842,0.509,1.0,1.0],[0.833,0.531,1.0,1.0],[0.92,0.469,1.0,1.0],[0.783,0.485,1.0,1.0]],[[1.0,0.786,0.0,1.0],[1.0,0.786,0.0,1.0],[1.0,0.786,0.0,1.0],[1.0,0.786,0.0,1.0],[0.667,0.777,0.0,1.0]],[[1.0,0.398,0.0,0.5],[1.0,0.415,0.0,0.0],[1.0,0.293,0.0,0.0],[0.889,0.282,0.0,0.333],[0.9,0.284,0.0,0.0]]]}],"reranking":[{"p":[10,2],"q":[[[0.9,0.608,0.5,1.0],[0.714,0.713,0.5,1.0],[0.778,0.674,0.5,1.0],[0.929,0.63,0.5,1.0],[0.857,0.659,0.5,1.0]],[[1.0,0.153,0.0,0.0],[1.0,0.159,0.0,0.0],[1.0,0.165,0.0,0.0],[0.8,0.155,0.0,0.0],[0.8,0.354,0.0,0.0]],[[1.0,0.453,1.0,0.5],[0.857,0.435,1.0,0.5],[1.0,0.525,1.0,0.5],[1.0,0.43,1.0,0.5],[1.0,0.453,1.0,0.5]],[[0.783,0.419,1.0,1.0],[0.941,0.515,1.0,1.0],[0.966,0.428,1.0,1.0],[0.9,0.426,1.0,1.0],[0.885,0.462,1.0,1.0]],[[1.0,0.786,0.0,1.0],[1.0,0.786,0.0,1.0],[0.667,0.777,0.0,1.0],[1.0,0.786,0.0,1.0],[1.0,0.786,0.0,0.0]],[[1.0,0.64,0.0,0.0],[1.0,0.59,0.0,0.5],[1.0,0.689,0.0,0.5],[1.0,0.751,0.0,0.0],[1.0,0.692,0.0,0.5]]]},{"p":[10,5],"q":[[[1.0,0.553,0.5,1.0],[0.857,0.523,0.5,1.0],[0.889,0.557,0.5,1.0],[0.875,0.482,1.0,1.0],[1.0,0.445,0.5,1.0]],[[0.5,0.419,0.0,0.0],[1.0,0.159,0.0,0.0],[1.0,0.166,0.0,0.0],[1.0,0.163,0.0,0.0],[1.0,0.153,0.0,0.0]],[[1.0,0.43,1.0,0.5],[1.0,0.389,1.0,0.5],[1.0,0.431,1.0,0.5],[1.0,0.433,1.0,0.5],[1.0,0.308,1.0,0.5]],[[0.792,0.556,1.0,1.0],[0.944,0.493,1.0,1.0],[0.731,0.521,1.0,1.0],[1.0,0.587,1.0,1.0],[0.905,0.443,1.0,1.0]],[[0.8,0.437,0.0,1.0],[0.75,0.333,0.0,1.0],[0.857,0.549,0.0,1.0],[0.6,0.742,0.0,1.0],[0.833,0.375,0.0,1.0]],[[1.0,0.729,0.0,0.0],[1.0,0.641,0.0,0.0],[0.8,0.585,0.0,0.5],[1.0,0.725,0.0,0.0],[1.0,0.684,0.0,0.0]]]},{"p":[20,5],"q":[[[0.889,0.463,0.333,1.0],[0.9,0.401,0.333,1.0],[0.889,0.464,0.333,1.0],[0.9,0.511,0.333,1.0],[0.875,0.606,0.333,1.0]],[[1.0,0.15,0.0,0.0],[1.0,0.172,0.0,0.0],[0.8,0.144,0.0,0.0],[0.833,0.167,0.0,0.0],[1.0,0.145,0.0,0.0]],[[1.0,0.345,1.0,0.5],[1.0,0.431,1.0,0.5],[1.0,0.289,1.0,0.5],[1.0,0.416,1.0,0.5],[0.714,0.409,1.0,0.5]],[[0.952,0.535,1.0,1.0],[0.826,0.36,1.0,1.0],[0.864,0.497,1.0,1.0],[0.765,0.387,1.0,1.0],[0.789,0.482,1.0,1.0]],[[1.0,0.688,0.0,1.0],[0.833,0.519,0.0,1.0],[0.667,0.431,0.0,1.0],[0.714,0.592,0.0,1.0],[1.0,0.453,0.0,0.0]],[[1.0,0.563,0.5,0.0],[0.75,0.631,0.0,0.0],[1.0,0.593,0.0,0.5],[1.0,0.679,0.0,0.0],[1.0,0.596,0.0,0.0]]]}],"rewriting":[{"p":["False"],"q":[[[0.941,0.568,0.5,1.0],[0.667,0.554,0.5,1.0],[1.0,0.678,0.5,1.0],[0.929,0.67,0.5,1.0],[0.833,0.575,0.5,1.0]],[[0.333,0.16,0.0,0.0],[1.0,0.166,0.0,0.0],[1.0,0.165,0.0,0.0],[1.0,0.312,0.0,0.0],[1.0,0.166,0.0,0.0]],[[1.0,0.425,1.0,0.5],[1.0,0.43,1.0,0.5],[1.0,0.453,1.0,0.5],[1.0,0.319,1.0,0.5],[1.0,0.312,1.0,0.5]],[[0.905,0.459,1.0,1.0],[0.95,0.413,1.0,1.0],[0.826,0.454,1.0,1.0],[0.833,0.437,1.0,1.0],[0.852,0.344,1.0,1.0]],[[1.0,0.619,0.0,1.0],[1.0,0.685,0.0,0.0],[1.0,0.788,0.0,1.0],[1.0,0.474,0.0,1.0],[1.0,0.787,0.0,1.0]],[[1.0,0.68,0.0,0.333],[1.0,0.617,0.0,0.5],[1.0,0.589,0.0,0.5],[1.0,0.688,0.0,0.0],[0.667,0.644,0.5,0.0]]]},{"p":["True"],"q":[[[0.923,0.674,0.5,1.0],[0.875,0.482,0.5,1.0],[0.8,0.579,0.5,1.0],[1.0,0.505,0.5,1.0],[0.9,0.65,0.5,1.0]],[[1.0,0.169,0.0,0.0],[0.333,0.156,0.0,0.0],[1.0,0.163,0.0,0.0],[1.0,0.158,0.0,0.0],[1.0,0.158,0.0,0.0]],[[1.0,0.422,1.0,0.5],[1.0,0.189,1.0,0.0],[1.0,0.456,1.0,0.5],[1.0,0.327,1.0,0.5],[0.875,0.397,1.0,0.5]],[[0.95,0.375,1.0,1.0],[0.842,0.528,1.0,1.0],[0.81,0.43,1.0,1.0],[0.867,0.414,1.0,1.0],[0.87,0.451,1.0,1.0]],[[1.0,0.786,0.0,1.0],[1.0,0.786,0.0,1.0],[0.333,0.786,0.0,1.0],[0.0,0.442,0.0,1.0],[0.75,0.495,0.0,1.0]],[[0.8,0.637,0.0,0.5],[1.0,0.637,0.0,0.5],[1.0,0.686,0.0,0.5],[1.0,0.752,0.0,0.667],[0.667,0.616,0.0,0.0]]]}]},"questions":["Who is Alice and what is her sister doing at the beginning of the story?","What does the White Rabbit take out of its waistcoat-pocket?","What is written on the bottle that Alice finds, and what happens when she drinks from it?","Describe the character of the Caterpillar.","What is the capital of Germany?","Why did the Mad Hatter and the March Hare put the Dormouse in the teapot?"]}/*END-RUNDATA*/;
+  const mean = a => { const v = a.filter(x => x != null); return v.length ? v.reduce((t, x) => t + x, 0) / v.length : null; };
+  // Per run, the mean over the questions, which is what that run's summary CSV holds
+  const runMeans = cfg => RUNDATA.runs.map((_, r) => METRICS.map((_, m) => mean(cfg.q.map(q => q[r][m]))));
+  const runStats = cfg => {
+    const rm = runMeans(cfg);
+    return METRICS.map((_, m) => { const v = rm.map(x => x[m]).filter(x => x != null); return { mean: mean(v), min: Math.min(...v), max: Math.max(...v) }; });
+  };
+
+  // ---------- Node and edge building blocks ----------
+  const F = (fn, sub) => `<span class="fn">${fn}</span>` + (sub ? `<span class="sub">${sub}</span>` : "");
+  // [id, classes, "column;row", html, inLoop?]
+  const node = (S, [id, cls, pos, html, loop]) => {
+    const [col, row] = pos.split(";");
+    return `<div class="node ${cls}" id="${id}" style="grid-column:${col};grid-row:${row}" tabindex="0"${loop && S.loop ? ` data-loop="${S.loop}"` : ""}>${html}</div>`;
+  };
+  const phase = (S, title, gridCls, nodes) =>
+    `<section class="phase"><div class="phase-title">${title}</div><div class="grid ${gridCls}">${nodes.map(n => node(S, n)).join("")}</div></section>`;
+
+  // Index sub-flow, identical in every stage; `loop` marks it as per-config (stage 2 only)
+  const indexNodes = (loop, wide) => [
+    ["EMB", "sut", wide ? "1/3;1" : "1;1", F("get_embedding_model()", "chatbot embedder")],
+    ["GOB", "sut", "1/3;2", F("get_or_build_index()"), loop],
+    ["EX", "sut decision", "1/3;3", "Index for these chunk settings saved on disk?", loop],
+    ["LOAD", "sut", "1;4", "Load saved<br>index", loop],
+    ["BUILD", "sut", "2;4", "Read docs, split,<br>embed, save", loop],
+  ];
+  const INDEX_EDGES = [["EMB","GOB"], ["GOB","EX"], ["EX","LOAD","yes"], ["EX","BUILD","no"], ["LOAD","IDX"], ["BUILD","IDX"]];
+
+  const judgeNodes = loop => [
+    ["LRM", "judge", "1/3;1", F("load_ragas_models()", loop ? "loaded once, before the loop" : "")],
+    ["IEL", "judge", "1;2", F("initialise_evaluation_llm()", "judge LLM")],
+    ["HFE", "judge", "2;2", `ragas embeddings<span class="sub">HuggingFaceEmbeddings</span>`],
+    ["WRAP", "judge", "1;3", F("LlamaIndexLLMWrapper")],
+    ["CH", "judge decision", "1/3;4", "Hitting API rate limits?"],
+    ["EWO", "judge", "1;5", F("evaluate_without_rate_limit()", "whole dataset at once"), loop],
+    ["EWR", "judge", "2;5", F("evaluate_with_rate_limit()", "one row at a time, pause between rows"), loop],
+  ];
+  const judgeEdges = loop => [
+    ["DS","CH", loop ? "graded with EVALUATION_METRICS, per config" : "graded with EVALUATION_METRICS", "side"],
+    ["LRM","IEL"], ["LRM","HFE"], ["IEL","WRAP"], ["WRAP","CH"], ["HFE","CH"],
+    ["CH","EWO","no"], ["CH","EWR","yes"], ["EWO","DF"], ["EWR","DF"],
+  ];
+
+  const tagHtml = cols => "Add " + cols.map(c => `<span class="fn" style="display:inline">${c}</span>`).join(", ") + " columns";
+  const saveNodesLoop = cols => [
+    ["DF", "io store", "1/3;1", F("results_df", "4 scores per question, this config"), true],
+    ["TAG", "io", "1/3;2", tagHtml(cols), true],
+    ["CAT", "io store", "1/3;3", F("pd.concat(all_results)", "final_df: every config's rows")],
+    ["SR", "io", "1/3;4", F("save_results()")],
+    ["C1", "io file", "1;5", `Detailed CSV<span class="sub">one row per question per config</span>`],
+    ["C2", "io file", "2;5", `Summary CSV<span class="sub">one row per config</span>`],
+  ];
+  const SAVE_EDGES_LOOP = [["DF","TAG"], ["TAG","CAT","all_results.append()"], ["CAT","SR"], ["SR","C1"], ["SR","C2"]];
+
+  // ---------- Shared details (stages override per node) ----------
+  const BASE_INFO = {
+    RUN:   { cat: "none", title: "python evaluate.py", file: "evaluate.py" },
+    EMB:   { cat: "sut", title: "get_embedding_model()", file: "src/model_loader.py", desc: "The chatbot's own embedding model, reused so the test measures the real product." },
+    LLM:   { cat: "sut", title: "initialise_llm()", file: "src/model_loader.py", desc: "The chatbot's own LLM. It generates the answers that the judge grades later." },
+    GED:   { cat: "io", title: "get_evaluation_data()", file: H, ret: "(questions, ground_truths)", desc: "Splits <code>EVALUATION_DATA</code> (from <code>evaluation/evaluation_questions.py</code>) into two parallel lists. Loaded once; every config answers the same questions." },
+    GOB:   { cat: "sut", title: "get_or_build_index(chunk_size, chunk_overlap, embed_model)", file: H, ret: "VectorStoreIndex", desc: "Called once with <code>CHUNK_SIZE</code> and <code>CHUNK_OVERLAP</code> from <code>src/config.py</code>. Its store is kept apart from the chatbot's own store." },
+    EX:    { cat: "sut", title: "Index saved on disk?", file: H, desc: "Checks whether <code>evaluation_vector_stores/vs_chunk_{size}_overlap_{overlap}</code> exists for the current chunk settings." },
+    LOAD:  { cat: "sut", title: "Load saved index", file: H, desc: "Loads the persisted index from <code>evaluation_vector_stores/</code>. No re-embedding needed." },
+    BUILD: { cat: "sut", title: "Read docs, split, embed, save", file: H, desc: "Reads <code>DATA_PATH</code>, splits with <code>SentenceSplitter</code>, embeds the chunks, and persists the index for next time." },
+    IDX:   { cat: "sut", title: "VectorStoreIndex", file: H, desc: "The llama_index vector index returned by <code>get_or_build_index()</code>. Built once, before the loop, and shared by every config." },
+    GQA:   { cat: "sut", title: "generate_qa_dataset(query_engine, questions, ground_truths)", file: H, ret: "datasets.Dataset", desc: "Queries the engine once per question, keeps the answer text and the text of each retrieved <code>source_node</code>, and builds <code>response_data</code> into a Hugging Face <code>Dataset</code>. <code>SLEEP_PER_QUESTION</code> (2 s) is commented out here." },
+    DS:    { cat: "io", title: "Dataset", file: "in memory", desc: "Columns: <code>question</code>, <code>answer</code>, <code>contexts</code>, <code>ground_truth</code>. Graded with <code>EVALUATION_METRICS</code>; see the metrics table below for which metric reads which column." },
+    LRM:   { cat: "judge", title: "load_ragas_models()", file: M, ret: "(LlamaIndexLLMWrapper, HuggingFaceEmbeddings)", desc: "Wraps the judge for <code>ragas</code> with <code>bypass_temperature=True</code> and loads the embedding model the metrics use." },
+    IEL:   { cat: "judge", title: "initialise_evaluation_llm()", file: M, ret: "llama_index Anthropic", desc: "Reads <code>ANTHROPIC_API_KEY</code> from <code>.env</code> and creates the judge: <code>claude-haiku-5-5</code>, 4096 tokens, low effort." },
+    HFE:   { cat: "judge", title: "ragas embeddings", file: M, ret: "HuggingFaceEmbeddings", desc: "<code>BAAI/bge-large-en-v1.5</code>, cached in <code>evaluation_embedding_models/</code>. Used by AnswerCorrectness." },
+    WRAP:  { cat: "judge", title: "LlamaIndexLLMWrapper", file: M, desc: "ragas adapter around the llama_index judge LLM." },
+    CH:    { cat: "judge", title: "Hitting API rate limits?", file: E, desc: "Your choice of evaluation function. Each stage function calls <code>evaluate_without_rate_limit()</code> and has the rate-limited call commented out right below it." },
+    EWO:   { cat: "judge", title: "evaluate_without_rate_limit(qa_dataset, ragas_llm, ragas_embeddings)", file: H, ret: "pd.DataFrame", desc: "One <code>ragas.evaluate()</code> call over the whole dataset. Fast, but bursts requests in parallel." },
+    EWR:   { cat: "judge", title: "evaluate_with_rate_limit(qa_dataset, ragas_llm, ragas_embeddings)", file: "notebooks/4_evaluation.ipynb (section 6.2), not yet in " + H, ret: "pd.DataFrame", desc: "Wraps each row in a one-row <code>Dataset</code>, evaluates it, sleeps <code>SLEEP_PER_EVALUATION</code> (5 s), and concatenates the partial DataFrames. <b>Note:</b> right now this function only exists in notebook 4 (section 6.2); it isn't in <code>evaluation_helper_functions.py</code> yet and its import in <code>evaluation_engine.py</code> is commented out." },
+    DF:    { cat: "io", title: "results_df", file: "in memory", desc: "One row per question with the four metric scores." },
+    SR:    { cat: "io", title: "save_results(results_df, filename_prefix)", file: H, ret: "None (writes 2 CSVs)", desc: "Writes the per-question CSV, then averages numeric columns grouped by whichever parameter columns exist into the summary CSV." },
+    CAT:   { cat: "io", title: "pd.concat(all_results, ignore_index=True)", file: E, ret: "pd.DataFrame", desc: "After the loop, stacks each config's <code>results_df</code> into one <code>final_df</code>. The tag columns tell the rows apart, which is what lets <code>save_results()</code> average per config." },
+    RR:    { cat: "sut", title: "SentenceTransformerRerank(top_n, model)", file: "llama_index.core.postprocessor", desc: "A cross-encoder (<code>RERANKER_MODEL_NAME = cross-encoder/ms-marco-MiniLM-L-6-v2</code>) reads the question and each retrieved chunk together, scores their relevance, and keeps only the best <code>top_n</code>. Slower than embedding search but more precise. Downloaded on the first run." },
+  };
+
+  const BASE_CODE = {
+    EMB: `# src/model_loader.py
+# EMBEDDING_MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
+def get_embedding_model() -> HuggingFaceEmbedding:
+    # Create the cache directory if it doesn't exist
+    EMBEDDING_CACHE_PATH.mkdir(parents=True, exist_ok=True)
+
+    return HuggingFaceEmbedding(
+        model_name=EMBEDDING_MODEL_NAME,
+        cache_folder=EMBEDDING_CACHE_PATH.as_posix(),
+    )`,
+
+    LLM: `# src/model_loader.py
+# LLM_MODEL = "claude-haiku-5-5", LLM_MAX_NEW_TOKENS = 4096, LLM_EFFORT = "low"
+def initialise_llm() -> Anthropic:
+    api_key: str | None = os.getenv("ANTHROPIC_API_KEY")
+
+    if not api_key:
+        raise ValueError(
+            "ANTHROPIC_API_KEY not found. Make sure it's set in your .env file.",
+        )
+
+    return Anthropic(
+        api_key=api_key,
+        model=LLM_MODEL,
+        max_tokens=LLM_MAX_NEW_TOKENS,
+        additional_kwargs={"output_config": {"effort": LLM_EFFORT}},
+    )`,
+
+    GED: `# Input: evaluation/evaluation_questions.py
+EVALUATION_DATA: list[dict[str, str]] = [
+    {
+        "question": "Who is Alice and what is her sister doing at the "
+                    "beginning of the story?",
+        "ground_truth": "Alice is a young girl who goes on an adventure. "
+                        "Her sister is sitting on the bank by her, ...",
+    },
+    # ... 5 more pairs, commented out by default (uncomment for a full run)
+]
+
+def get_evaluation_data() -> tuple[list[str], list[str]]:
+    return [item["question"] for item in EVALUATION_DATA], [
+        item["ground_truth"] for item in EVALUATION_DATA
+    ]
+
+# Output:
+# questions     = ["Who is Alice and what is her sister doing ...", ...]  # 6 in a full run
+# ground_truths = ["Alice is a young girl who goes on an adventure. ...", ...]`,
+
+    GOB: `def get_or_build_index(
+    chunk_size: int, chunk_overlap: int, embed_model: HuggingFaceEmbedding
+) -> VectorStoreIndex:
+    vector_store_id: str = f"vs_chunk_{chunk_size}_overlap_{chunk_overlap}"
+    specific_vector_store_path: Path = (
+        EXPERIMENTAL_VECTOR_STORES_PATH / vector_store_id
+    )
+
+    if specific_vector_store_path.exists():
+        ...  # load (see "Load saved index")
+    else:
+        ...  # build and persist (see "Read docs, split, embed, save")
+    return index
+
+# Called once, with the src/config.py chunk settings:
+index = get_or_build_index(chunk_size=CHUNK_SIZE, chunk_overlap=CHUNK_OVERLAP, embed_model=...)
+# baseline (512 / 50)    -> evaluation_vector_stores/vs_chunk_512_overlap_50/
+# stages 3-4 (1024 / 200) -> evaluation_vector_stores/vs_chunk_1024_overlap_200/`,
+
+    EX: `vector_store_id: str = f"vs_chunk_{chunk_size}_overlap_{chunk_overlap}"
+specific_vector_store_path: Path = (
+    EXPERIMENTAL_VECTOR_STORES_PATH / vector_store_id
+)
+
+if specific_vector_store_path.exists():
+    ...  # yes -> load
+else:
+    ...  # no  -> build`,
+
+    LOAD: `print(f"--- Loading existing index from: {vector_store_id} ---")
+storage_context: StorageContext = StorageContext.from_defaults(
+    persist_dir=str(specific_vector_store_path),
+)
+index: VectorStoreIndex = load_index_from_storage(
+    storage_context,
+    embed_model=embed_model,
+)`,
+
+    BUILD: `print(f"--- Creating new index for: {vector_store_id} ---")
+documents: list[Document] = SimpleDirectoryReader(
+    input_dir=DATA_PATH,
+).load_data()
+
+text_splitter: SentenceSplitter = SentenceSplitter(
+    chunk_size=chunk_size, chunk_overlap=chunk_overlap,
+)
+
+index: VectorStoreIndex = VectorStoreIndex.from_documents(
+    documents, transformations=[text_splitter], embed_model=embed_model,
+)
+
+index.storage_context.persist(
+    persist_dir=str(specific_vector_store_path),
+)`,
+
+    IDX: `index: VectorStoreIndex = get_or_build_index(
+    chunk_size=CHUNK_SIZE,        # 512
+    chunk_overlap=CHUNK_OVERLAP,  # 50
+    embed_model=embed_model_to_test,
+)
+
+# On disk (llama_index default persist files):
+# evaluation/evaluation_vector_stores/vs_chunk_512_overlap_50/
+#     docstore.json  index_store.json  default__vector_store.json  ...`,
+
+    GQA: `def generate_qa_dataset(
+    query_engine: BaseQueryEngine,
+    questions: list[str],
+    ground_truths: list[str]
+) -> Dataset:
+    responses: list[str] = []
+    contexts: list[list[str]] = []
+    for question_index, question in enumerate(questions):
+        response_object = query_engine.query(question)
+        responses.append(str(response_object))
+        contexts.append(
+            [node.get_content() for node in response_object.source_nodes],
+        )
+        # Optional: time.sleep(SLEEP_PER_QUESTION) here if you hit rate limits
+
+    response_data: dict[str, list[Any]] = {
+        "question": questions,
+        "answer": responses,
+        "contexts": contexts,
+        "ground_truth": ground_truths,
+    }
+
+    return Dataset.from_dict(response_data)`,
+
+    DS: `# qa_dataset (one row per question; values illustrative)
+Dataset({
+    features: ['question', 'answer', 'contexts', 'ground_truth'],
+    num_rows: 6                         # one per question
+})
+
+qa_dataset[0] == {
+    "question": "Who is Alice and what is her sister doing at the ...",
+    "answer": "Alice is the main character. At the start, her sister ...",
+    "contexts": [                       # list[str], one per retrieved chunk
+        "Alice was beginning to get very tired of sitting by her ...",
+        "...",
+    ],
+    "ground_truth": "Alice is a young girl who goes on an adventure. ...",
+}`,
+
+    LRM: `def load_ragas_models(
+) -> tuple[LlamaIndexLLMWrapper, HuggingFaceEmbeddings]:
+    llm_for_evaluation: Anthropic = initialise_evaluation_llm()
+
+    # Wrap the LlamaIndex LLM for compatibility with Ragas
+    ragas_llm = LlamaIndexLLMWrapper(
+        llm=llm_for_evaluation,
+        bypass_temperature=True,
+    )
+
+    # Initialise the embedding model Ragas will use for its metrics
+    ragas_embeddings = HuggingFaceEmbeddings(
+        model=EVALUATION_EMBEDDING_MODEL_NAME,
+        cache_folder=EVALUATION_EMBEDDING_CACHE_PATH.as_posix(),
+    )
+
+    return ragas_llm, ragas_embeddings`,
+
+    IEL: `# evaluation/evaluation_config.py
+EVALUATION_LLM_MODEL: str = "claude-haiku-5-5"
+EVALUATION_LLM_MAX_NEW_TOKENS: int = 4096
+EVALUATION_LLM_EFFORT: str = "low"
+
+# evaluation/evaluation_model_loader.py
+def initialise_evaluation_llm() -> Anthropic:
+    api_key: str | None = os.getenv("ANTHROPIC_API_KEY")
+
+    if not api_key:
+        raise ValueError(
+            "ANTHROPIC_API_KEY not found. "
+            "Make sure it's set in your .env file."
+        )
+
+    return Anthropic(
+        api_key=api_key,
+        model=EVALUATION_LLM_MODEL,
+        max_tokens=EVALUATION_LLM_MAX_NEW_TOKENS,
+        additional_kwargs={"output_config": {"effort": EVALUATION_LLM_EFFORT}},
+    )`,
+
+    HFE: `# evaluation/evaluation_config.py
+EVALUATION_EMBEDDING_MODEL_NAME: str = "BAAI/bge-large-en-v1.5"
+EVALUATION_EMBEDDING_CACHE_PATH: Path = (
+    EVALUATION_ROOT_PATH / "evaluation_embedding_models/"
+)
+
+# inside load_ragas_models()
+ragas_embeddings = HuggingFaceEmbeddings(
+    model=EVALUATION_EMBEDDING_MODEL_NAME,
+    cache_folder=EVALUATION_EMBEDDING_CACHE_PATH.as_posix(),
+)`,
+
+    WRAP: `# inside load_ragas_models()
+llm_for_evaluation: Anthropic = initialise_evaluation_llm()
+
+# Wrap the LlamaIndex LLM for compatibility with Ragas
+ragas_llm = LlamaIndexLLMWrapper(
+    llm=llm_for_evaluation,
+    bypass_temperature=True,
+)`,
+
+    CH: `# evaluation/evaluation_engine.py, inside the loop of each stage function
+
+# --- If you don't have a Rate per Minute limit on your API ---
+results_df: pd.DataFrame = evaluate_without_rate_limit(
+    qa_dataset,
+    ragas_llm,
+    ragas_embeddings,
+)
+
+# --- If you do have a Rate per Minute API limit ---
+# results_df: pd.DataFrame = evaluate_with_rate_limit(
+#     qa_dataset,
+#     ragas_llm,
+#     ragas_embeddings,
+# )
+
+# Also needed: uncomment the import at the top of the file
+# from evaluation.evaluation_helper_functions import (
+#     #evaluate_with_rate_limit,
+# )`,
+
+    EWO: `def evaluate_without_rate_limit(
+    qa_dataset: Dataset,
+    ragas_llm: LlamaIndexLLMWrapper,
+    ragas_embeddings: HuggingFaceEmbeddings,
+) -> pd.DataFrame:
+    # Use ragas evaluation on the dataset
+    result: EvaluationResult | Executor = evaluate(
+        dataset=qa_dataset,
+        metrics=EVALUATION_METRICS,
+        llm=ragas_llm,
+        embeddings=ragas_embeddings,
+        raise_exceptions=True,
+    )
+
+    # Convert the evaluation result to a pandas DataFrame
+    results_df: pd.DataFrame = result.to_pandas()
+
+    return results_df
+
+# EVALUATION_METRICS = [
+#     Faithfulness(), AnswerCorrectness(), ContextPrecision(), ContextRecall(),
+# ]`,
+
+    EWR: `def evaluate_with_rate_limit(
+    qa_dataset: Dataset,
+    ragas_llm: LlamaIndexLLMWrapper,
+    ragas_embeddings: HuggingFaceEmbeddings,
+) -> pd.DataFrame:
+    number_of_questions: int = len(qa_dataset)
+
+    partial_results_list: list[pd.DataFrame] = []
+    for i, row in enumerate(qa_dataset):
+        # Create a new dataset with only one row to pass to evaluate
+        single_row_dataset: Dataset = Dataset.from_dict(
+            {key: [value] for key, value in row.items()}
+        )
+
+        # Evaluate just the single row
+        result: EvaluationResult | Executor = evaluate(
+            dataset=single_row_dataset,
+            metrics=EVALUATION_METRICS,
+            llm=ragas_llm,
+            embeddings=ragas_embeddings,
+            raise_exceptions=True,
+        )
+        partial_results_list.append(result.to_pandas())
+
+        # Pause to respect API rate limits, but not after the last item
+        if i + 1 < number_of_questions:
+            time.sleep(SLEEP_PER_EVALUATION)  # 5 seconds
+
+    # Combine the results from each row back into a single DataFrame
+    results_df: pd.DataFrame = pd.concat(
+        partial_results_list,
+        ignore_index=True
+    )
+
+    return results_df`,
+
+    DF: `results_df = result.to_pandas()
+
+# ragas 0.3 renames the input columns, then adds one column per metric:
+#   user_input | retrieved_contexts | response | reference
+#   | faithfulness | answer_correctness | context_precision | context_recall
+#
+# each score is a float between 0 and 1`,
+
+    SR: `def save_results(results_df: pd.DataFrame, filename_prefix: str) -> None:
+    results_dir: Path = EVALUATION_RESULTS_PATH
+    results_dir.mkdir(exist_ok=True, parents=True)
+    timestamp: str = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+
+    detailed_path: Path = (
+        results_dir / f"{filename_prefix}_detailed_{timestamp}.csv"
+    )
+    results_df.to_csv(detailed_path, index=False)
+
+    summary_path: Path = (
+        results_dir / f"{filename_prefix}_summary_{timestamp}.csv"
+    )
+    param_cols: list[str] = [
+        col
+        for col in [
+            'chunk_size', 'chunk_overlap', 'retriever_k', 'reranker_n', 'use_hyde']
+        if col in results_df.columns
+    ]
+
+    if param_cols:
+        avg_scores: pd.DataFrame = results_df.groupby(param_cols).mean(
+            numeric_only=True
+        )
+        avg_scores.to_csv(summary_path)`,
+
+    RR: `# evaluation/evaluation_config.py
+RERANKER_MODEL_NAME: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+
+# evaluation/evaluation_engine.py
+reranker = SentenceTransformerRerank(
+    top_n=reranker_n,
+    model=RERANKER_MODEL_NAME,
+)`,
+  };
+
+  // evaluate.py with one stage active
+  const STAGE_FNS = [
+    ["evaluate_baseline", "Stage 1: Baseline Evaluation"],
+    ["evaluate_chunking_strategies", "Stage 2: Chunking Strategy Evaluation"],
+    ["evaluate_reranker_strategies", "Stage 3: Reranker Strategy Evaluation"],
+    ["evaluate_query_rewriting", "Stage 4: Query Rewriter Evaluation"],
+  ];
+  const evaluatePy = active => {
+    const on = fn => fn === active ? "" : "# ";
+    return `# evaluate.py
+from evaluation.evaluation_engine import (
+${STAGE_FNS.map(([fn]) => `    ${on(fn)}${fn},`).join("\n")}
+)
+
+if __name__ == "__main__":
+${STAGE_FNS.map(([fn, label]) => `
+    # Run ${label}
+    ${on(fn)}${fn}()`).join("\n")}`;
+  };
+
+  const csvHeader = extra => "user_input,retrieved_contexts,response,reference,faithfulness,answer_correctness,context_precision,context_recall," + extra.join(",");
+  const r2 = v => v == null ? "–" : v.toFixed(2);
+
+  // ---------- The four stages ----------
+  const STAGES = {
+    baseline: {
+      fn: "evaluate_baseline", nb: "4_evaluation", prefix: "baseline_evaluation", loop: null,
+      lead: `What happens when you run <code>python evaluate.py</code> with <code>evaluate_baseline()</code> active (from <code>4_evaluation.ipynb</code>): every function and component, which file it lives in, and how data moves between them until two CSV score files land in <code>evaluation/evaluation_results/</code>.`,
+      phases: [
+        ["1 · Answer the test questions", "The chatbot under test (your <code>src</code> LLM and embedding model) builds or loads a vector index and answers every question in <code>EVALUATION_DATA</code>."],
+        ["2 · Grade the answers", "A separate judge LLM, wrapped for <code>ragas</code>, scores each row on four metrics. Either all at once, or row by row with pauses to avoid rate limits."],
+        ["3 · Save the scorecard", "Scores become a DataFrame, get tagged with the chunk settings, and are written as a detailed CSV and a summary CSV."],
+      ],
+      p1Title: "Phase 1 · Chatbot answers the questions",
+      p1Grid: "c4",
+      p1: [
+        ...indexNodes(false, true),
+        ["IDX", "sut store", "1/3;5", F("VectorStoreIndex")],
+        ["LLM", "sut", "3;5", F("initialise_llm()", "chatbot LLM")],
+        ["GED", "io", "4;5", F("get_evaluation_data()", "reads EVALUATION_DATA")],
+        ["QE", "sut", "1/4;6", F("index.as_query_engine()")],
+        ["GQA", "sut", "1/5;7", F("generate_qa_dataset()", "asks every question")],
+        ["DS", "io store", "1/5;8", F("Dataset", "question · answer · contexts · ground_truth")],
+      ],
+      p1Edges: [["EB","EMB"], ["EB","LLM"], ["EB","GED"], ...INDEX_EDGES, ["IDX","QE"], ["LLM","QE"], ["QE","GQA"], ["GED","GQA","questions, ground truths"], ["GQA","DS"]],
+      p3: [
+        ["DF", "io store", "1/3;1", F("results_df", "4 scores per question")],
+        ["TAG", "io", "1/3;2", tagHtml(["chunk_size", "chunk_overlap"])],
+        ["SR", "io", "1/3;3", F("save_results()")],
+        ["C1", "io file", "1;4", `Detailed CSV<span class="sub">one row per question</span>`],
+        ["C2", "io file", "2;4", `Summary CSV<span class="sub">average per metric</span>`],
+      ],
+      p3Edges: [["DF","TAG"], ["TAG","SR"], ["SR","C1"], ["SR","C2"]],
+      note: `The baseline results on this page use the original 512 / 50 chunks. <code>src/config.py</code> now holds the chunking winner, 1024 / 200, so running <code>evaluate_baseline()</code> today would test that instead. The notebook first uses <code>evaluate_without_rate_limit()</code>, then switches the engine to <code>evaluate_with_rate_limit()</code> after hitting 429 errors (section 6.2).`,
+      watch: [],
+      results: {
+        file: "baseline_evaluation_summary_<timestamp>.csv",
+        params: ["chunk_size", "chunk_overlap"],
+        takeaway: "The reference point every later stage is compared with, run with the original 512 / 50 chunks. Faithfulness is high (0.88), but retrieval is weak: context precision and recall both sit around 0.30. Compare it with chunking's 512 / 50 row: it is the same pipeline, and the means still differ by up to 0.03. That is a first feel for the noise.",
+      },
+      info: {
+        EB: { title: "evaluate_baseline()", desc: "Calls every step in order: load the chatbot's LLM and embedder, load questions, get the index, build a query engine, generate the QA dataset, load the judge, evaluate, tag results with chunk settings, save." },
+        QE: { cat: "sut", title: "index.as_query_engine()", file: E, desc: "Combines the index with the chatbot LLM, using <code>SIMILARITY_TOP_K</code> (2) from <code>src/config.py</code>." },
+        CH: { file: "notebooks/4_evaluation.ipynb (section 6.2)", desc: "Your choice of evaluation function. The notebook starts without rate limiting and switches after hitting 429 errors." },
+        TAG: { cat: "io", title: "Tag with chunk settings", file: E, desc: "Adds <code>chunk_size</code> and <code>chunk_overlap</code> columns so results from different experiments can be compared." },
+        C2: { desc: "Mean of each metric grouped by <code>chunk_size</code> and <code>chunk_overlap</code>. Your baseline to compare future experiments against." },
+      },
+      code: {
+        EB: `def evaluate_baseline() -> None:
+    llm_to_test: Anthropic = initialise_llm()
+    embed_model_to_test: HuggingFaceEmbedding = get_embedding_model()
+
+    questions, ground_truths = get_evaluation_data()
+
+    index: VectorStoreIndex = get_or_build_index(
+        chunk_size=CHUNK_SIZE,
+        chunk_overlap=CHUNK_OVERLAP,
+        embed_model=embed_model_to_test,
+    )
+
+    query_engine: BaseQueryEngine = index.as_query_engine(
+        similarity_top_k=SIMILARITY_TOP_K,
+        llm=llm_to_test,
+    )
+
+    qa_dataset: Dataset = generate_qa_dataset(
+        query_engine, questions, ground_truths,
+    )
+
+    ragas_llm, ragas_embeddings = load_ragas_models()
+
+    results_df: pd.DataFrame = evaluate_without_rate_limit(
+        qa_dataset, ragas_llm, ragas_embeddings,
+    )
+
+    # Add Chunk Size and Chunk Overlap to DataFrame to help tracking
+    results_df['chunk_size'] = CHUNK_SIZE
+    results_df['chunk_overlap'] = CHUNK_OVERLAP
+
+    save_results(results_df, "baseline_evaluation")`,
+        QE: `query_engine: BaseQueryEngine = index.as_query_engine(
+    similarity_top_k=SIMILARITY_TOP_K,  # 2 chunks per question
+    llm=llm_to_test,                    # the chatbot LLM
+)
+
+# What one query returns:
+response = query_engine.query("Who is Alice ...?")
+str(response)                                       # the answer text
+[n.get_content() for n in response.source_nodes]    # the 2 retrieved chunks`,
+        CH: `# evaluation/evaluation_engine.py: pick one of the two imports and calls
+
+from evaluation.evaluation_helper_functions import (
+    evaluate_without_rate_limit,
+    #evaluate_with_rate_limit,
+    ...
+)
+
+results_df: pd.DataFrame = evaluate_without_rate_limit(
+    qa_dataset, ragas_llm, ragas_embeddings,
+)
+# or, after 429 errors:
+# results_df = evaluate_with_rate_limit(qa_dataset, ragas_llm, ragas_embeddings)`,
+        TAG: `# Add Chunk Size and Chunk Overlap to DataFrame to help tracking
+results_df['chunk_size'] = CHUNK_SIZE        # 512
+results_df['chunk_overlap'] = CHUNK_OVERLAP  # 50
+
+save_results(results_df, "baseline_evaluation")`,
+      },
+    },
+
+    chunking: {
+      fn: "evaluate_chunking_strategies", nb: "5_chunking_strategy", prefix: "chunking_evaluation", loop: "×3",
+      loopOver: "<code>CHUNKING_STRATEGY_CONFIGS</code> (512/50, 768/115, 1024/200)",
+      lead: `What happens when you run <code>python evaluate.py</code> with <code>evaluate_chunking_strategies()</code> active (from <code>5_chunking_strategy.ipynb</code>): the baseline pipeline runs three times, each time on a vector index split with different chunk settings, and all scores land in one pair of CSV files.`,
+      phases: [
+        ["1 · Loop over 3 chunk configs", "For each entry in <code>CHUNKING_STRATEGY_CONFIGS</code>, get or build that config's own vector index, then let the chatbot answer every question with it."],
+        ["2 · Grade each config", "The judge is loaded once, before the loop, and scores each config's answers on the same four metrics."],
+        ["3 · One combined scorecard", "Each config's scores are tagged with its chunk settings, collected in <code>all_results</code>, concatenated and saved. The summary CSV has one row per config."],
+      ],
+      p1Title: "Phase 1 · For each chunk config: get its index, answer the questions",
+      p1Grid: "c4",
+      p1: [
+        ["EMB", "sut", "1;1", F("get_embedding_model()", "chatbot embedder")],
+        ["CFG", "io", "2;1", F("CHUNKING_STRATEGY_CONFIGS", "512/50 · 768/115 · 1024/200")],
+        ...indexNodes(true, false).slice(1),
+        ["IDX", "sut store", "1/3;5", F("VectorStoreIndex", "one per config"), true],
+        ["LLM", "sut", "3;5", F("initialise_llm()", "chatbot LLM")],
+        ["GED", "io", "4;5", F("get_evaluation_data()", "reads EVALUATION_DATA")],
+        ["QE", "sut", "1/4;6", F("index.as_query_engine()"), true],
+        ["GQA", "sut", "1/5;7", F("generate_qa_dataset()", "asks every question"), true],
+        ["DS", "io store", "1/5;8", F("Dataset", "question · answer · contexts · ground_truth"), true],
+      ],
+      p1Edges: [["EB","EMB"], ["EB","CFG"], ["EB","LLM"], ["EB","GED"], ["CFG","GOB","size, overlap"], ...INDEX_EDGES, ["IDX","QE"], ["LLM","QE"], ["QE","GQA"], ["GED","GQA","questions, ground truths"], ["GQA","DS"]],
+      p3: saveNodesLoop(["chunk_size", "chunk_overlap"]),
+      p3Edges: SAVE_EDGES_LOOP,
+      note: `The first run builds and saves three vector stores (<code>vs_chunk_512_overlap_50</code>, <code>vs_chunk_768_overlap_115</code>, <code>vs_chunk_1024_overlap_200</code>); later runs load them. Notebook 5 then asks you to put the winning chunk settings into <code>src/config.py</code>, because stages 3 and 4 read them from there.`,
+      watch: ["context_recall", "context_precision"],
+      results: {
+        file: "chunking_evaluation_summary_<timestamp>.csv",
+        params: ["chunk_size", "chunk_overlap"],
+        takeaway: "Bigger chunks win: 1024 / 200 has the best answer correctness (0.44) and context recall (0.53, up from 0.33), and for both its range doesn't overlap 512 / 50's at all. It also has the best faithfulness (0.94), but there the ranges overlap almost completely, so that lead may be noise. Context precision stays low (0.20–0.33) for all three. 1024 / 200 went into <code>src/config.py</code>, so stages 3 and 4 build on it.",
+      },
+      info: {
+        EB: { title: "evaluate_chunking_strategies()", desc: "Loads the chatbot models, the questions and the judge once. Then, for each config in <code>CHUNKING_STRATEGY_CONFIGS</code>: get or build its index, build a query engine, generate the QA dataset, evaluate, tag. Finally concatenates every config's results and saves them." },
+        CFG: { cat: "io", title: "CHUNKING_STRATEGY_CONFIGS", file: C, ret: "list[dict[str, int]]", desc: "The three chunk settings to compare. Add entries here to test more sizes without touching the evaluation logic." },
+        GOB: { desc: "Called once per config, inside the loop, with <code>config['size']</code> and <code>config['overlap']</code>. Each config gets its own folder, so the stores never mix." },
+        EX: { desc: "Checks whether <code>evaluation_vector_stores/vs_chunk_{size}_overlap_{overlap}</code> exists for <b>this</b> config. On the first run all three are built; afterwards all three are loaded." },
+        IDX: { desc: "One index per config, each split differently. The embedding model is the same, so only the chunking differs." },
+        QE: { cat: "sut", title: "index.as_query_engine()", file: E, desc: "Same as the baseline: the config's index plus the chatbot LLM, with <code>SIMILARITY_TOP_K</code> (2). Rebuilt for every config." },
+        GQA: { desc: "Runs once per config, so the chatbot answers every question three times, each time with chunks of a different size in its context." },
+        DS: { desc: "One <code>Dataset</code> per config. Columns: <code>question</code>, <code>answer</code>, <code>contexts</code>, <code>ground_truth</code>." },
+        EWO: { desc: "Called once per config. One <code>ragas.evaluate()</code> call over that config's dataset." },
+        DF: { desc: "One row per question with the four metric scores, for the current config only." },
+        TAG: { cat: "io", title: "Tag with this config's chunk settings", file: E, desc: "Adds <code>chunk_size</code> and <code>chunk_overlap</code> with the loop's current values, then appends the DataFrame to <code>all_results</code>." },
+        SR: { desc: "Writes <code>final_df</code> with prefix <code>chunking_evaluation</code>. The summary groups by <code>chunk_size</code> and <code>chunk_overlap</code>, giving one row per config." },
+        C2: { desc: "Mean of each metric per chunk config. Notebook 5: look at <code>context_recall</code> and <code>context_precision</code> to pick the winner." },
+      },
+      code: {
+        EB: `def evaluate_chunking_strategies() -> None:
+    llm_to_test: Anthropic = initialise_llm()
+    embed_model_to_test: HuggingFaceEmbedding = get_embedding_model()
+
+    questions, ground_truths = get_evaluation_data()
+
+    ragas_llm, ragas_embeddings = load_ragas_models()
+
+    all_results: list[pd.DataFrame] = []
+
+    for config in CHUNKING_STRATEGY_CONFIGS:
+
+        chunk_size, chunk_overlap = config['size'], config['overlap']
+
+        index: VectorStoreIndex = get_or_build_index(
+            chunk_size=chunk_size,
+            chunk_overlap=chunk_overlap,
+            embed_model=embed_model_to_test,
+        )
+
+        query_engine: BaseQueryEngine = index.as_query_engine(
+            similarity_top_k=SIMILARITY_TOP_K,
+            llm=llm_to_test,
+        )
+
+        qa_dataset: Dataset = generate_qa_dataset(
+            query_engine, questions, ground_truths,
+        )
+
+        results_df: pd.DataFrame = evaluate_without_rate_limit(
+            qa_dataset, ragas_llm, ragas_embeddings,
+        )
+
+        # Add Chunk Size and Chunk Overlap to DataFrame to help tracking
+        results_df['chunk_size'] = chunk_size
+        results_df['chunk_overlap'] = chunk_overlap
+
+        all_results.append(results_df)
+
+    final_df: pd.DataFrame = pd.concat(all_results, ignore_index=True)
+
+    save_results(final_df, "chunking_evaluation")`,
+        CFG: `# --- Configuration for Chunking Strategy Evaluation ---
+CHUNKING_STRATEGY_CONFIGS: list[dict[str, int]] = [
+    {'size': 512, 'overlap': 50},
+    {'size': 768, 'overlap': 115},
+    {'size': 1024, 'overlap': 200},
+]
+
+# evaluation_engine.py
+for config in CHUNKING_STRATEGY_CONFIGS:
+    chunk_size, chunk_overlap = config['size'], config['overlap']`,
+        GOB: `for config in CHUNKING_STRATEGY_CONFIGS:
+
+    chunk_size, chunk_overlap = config['size'], config['overlap']
+
+    index: VectorStoreIndex = get_or_build_index(
+        chunk_size=chunk_size,
+        chunk_overlap=chunk_overlap,
+        embed_model=embed_model_to_test,
+    )
+
+# One folder per config:
+# evaluation/evaluation_vector_stores/vs_chunk_512_overlap_50/
+# evaluation/evaluation_vector_stores/vs_chunk_768_overlap_115/
+# evaluation/evaluation_vector_stores/vs_chunk_1024_overlap_200/`,
+        IDX: `# inside the loop, once per config
+index: VectorStoreIndex = get_or_build_index(
+    chunk_size=chunk_size,        # 512, 768, 1024
+    chunk_overlap=chunk_overlap,  # 50, 115, 200
+    embed_model=embed_model_to_test,
+)`,
+        QE: `# inside the loop, once per config
+query_engine: BaseQueryEngine = index.as_query_engine(
+    similarity_top_k=SIMILARITY_TOP_K,  # 2 chunks per question
+    llm=llm_to_test,                    # the chatbot LLM
+)`,
+        TAG: `# inside the loop, once per config
+# Add Chunk Size and Chunk Overlap to DataFrame to help tracking
+results_df['chunk_size'] = chunk_size        # 512, 768, 1024
+results_df['chunk_overlap'] = chunk_overlap  # 50, 115, 200
+
+all_results.append(results_df)`,
+      },
+    },
+
+    reranking: {
+      fn: "evaluate_reranker_strategies", nb: "6_rerank", prefix: "reranker_evaluation", loop: "×3",
+      loopOver: "<code>RERANKER_CONFIGS</code> (retriever_k → reranker_n: 10→2, 10→5, 20→5)",
+      lead: `What happens when you run <code>python evaluate.py</code> with <code>evaluate_reranker_strategies()</code> active (from <code>6_rerank.ipynb</code>): retrieval becomes two steps. The vector search fetches many chunks, a cross-encoder reranks them, and only the best few reach the LLM. Three retrieve/keep combinations are compared.`,
+      phases: [
+        ["1 · Retrieve wide, rerank narrow", "One index with the <code>src/config.py</code> chunk settings. For each of the 3 <code>RERANKER_CONFIGS</code>, the retriever fetches <code>retriever_k</code> chunks and a cross-encoder keeps the best <code>reranker_n</code> for the LLM."],
+        ["2 · Grade each config", "The judge is loaded once and scores each config's answers on the same four metrics."],
+        ["3 · One combined scorecard", "Scores are tagged with chunk settings plus <code>retriever_k</code> and <code>reranker_n</code>, concatenated and saved. One summary row per config."],
+      ],
+      p1Title: "Phase 1 · For each reranker config: retrieve, rerank, answer",
+      p1Grid: "c4",
+      p1: [
+        ...indexNodes(false, true),
+        ["GED", "io", "4;1", F("get_evaluation_data()", "reads EVALUATION_DATA")],
+        ["IDX", "sut store", "1/3;5", F("VectorStoreIndex", "built once")],
+        ["CFG", "io", "3;5", F("RERANKER_CONFIGS", "10→2 · 10→5 · 20→5")],
+        ["LLM", "sut", "4;5", F("initialise_llm()", "chatbot LLM")],
+        ["RET", "sut", "1/3;6", F("index.as_retriever()", "fetches retriever_k chunks"), true],
+        ["RR", "sut", "3;6", F("SentenceTransformerRerank()", "keeps the best reranker_n"), true],
+        ["RQE", "sut", "1/5;7", F("RetrieverQueryEngine.from_args()", "retriever → reranker → LLM"), true],
+        ["GQA", "sut", "1/5;8", F("generate_qa_dataset()", "asks every question"), true],
+        ["DS", "io store", "1/5;9", F("Dataset", "question · answer · contexts · ground_truth"), true],
+      ],
+      p1Edges: [["EB","EMB"], ["EB","GED"], ["EB","CFG"], ["EB","LLM"], ...INDEX_EDGES, ["IDX","RET"], ["CFG","RET","retriever_k"], ["CFG","RR","reranker_n"], ["RET","RQE"], ["RR","RQE"], ["LLM","RQE"], ["RQE","GQA"], ["GED","GQA","questions, ground truths","side"], ["GQA","DS"]],
+      p3: saveNodesLoop(["chunk_size", "chunk_overlap", "retriever_k", "reranker_n"]),
+      p3Edges: SAVE_EDGES_LOOP,
+      note: `The first run downloads the cross-encoder <code>cross-encoder/ms-marco-MiniLM-L-6-v2</code>. Stages are siloed on purpose: the reranker is tested on the chunk settings in <code>src/config.py</code>, not on every chunking config, to keep the number of runs (and API cost) down.`,
+      watch: ["context_precision"],
+      results: {
+        file: "reranker_evaluation_summary_<timestamp>.csv",
+        params: ["retriever_k", "reranker_n"],
+        takeaway: "On 1024 / 200 chunks, 10 → 2 is the clear winner on answer correctness (0.54, range 0.51–0.57, above 20 → 5's range and barely overlapping 10 → 5's) and slightly ahead on faithfulness. Context precision and recall are about equal across the three. Against the baseline: context precision 0.30 → 0.42, recall 0.32 → 0.60, answer correctness 0.37 → 0.54. 10 → 2 is already the value of <code>BEST_RERANKER_STRATEGY</code>, which stage 4 uses.",
+      },
+      info: {
+        EB: { title: "evaluate_reranker_strategies()", desc: "Loads the chatbot models, the questions, the judge and one index (chunk settings from <code>src/config.py</code>). Then, for each config in <code>RERANKER_CONFIGS</code>: build a retriever and a reranker, combine them in a <code>RetrieverQueryEngine</code>, generate the QA dataset, evaluate, tag. Finally concatenates and saves." },
+        CFG: { cat: "io", title: "RERANKER_CONFIGS", file: C, ret: "list[dict[str, int]]", desc: "<code>retriever_k</code> is how many chunks the vector search fetches; <code>reranker_n</code> is how many the reranker passes on to the LLM. <code>retriever_k</code> has to be larger, or there is nothing to choose from." },
+        RET: { cat: "sut", title: "index.as_retriever(similarity_top_k=retriever_k)", file: E, ret: "BaseRetriever", desc: "Stage 1 of retrieval: fast, broad embedding search. Fetches 10 or 20 chunks instead of the baseline's 2, so the right chunk is more likely to be among them." },
+        RQE: { cat: "sut", title: "RetrieverQueryEngine.from_args(retriever, node_postprocessors, llm)", file: E, ret: "RetrieverQueryEngine", desc: "Replaces <code>index.as_query_engine()</code>. A reranker is a <code>node_postprocessor</code>: it runs after retrieval and before the answer is written, and this constructor lets you plug it in explicitly." },
+        GQA: { desc: "Runs once per config. <code>contexts</code> holds the chunks the reranker kept (<code>source_nodes</code>), not the full <code>retriever_k</code>, so the judge sees exactly what the LLM saw." },
+        DS: { desc: "One <code>Dataset</code> per config. <code>contexts</code> has <code>reranker_n</code> chunks per question." },
+        EWO: { desc: "Called once per config. One <code>ragas.evaluate()</code> call over that config's dataset." },
+        DF: { desc: "One row per question with the four metric scores, for the current config only." },
+        TAG: { cat: "io", title: "Tag with chunk and reranker settings", file: E, desc: "Adds <code>chunk_size</code>, <code>chunk_overlap</code>, <code>retriever_k</code> and <code>reranker_n</code>, then appends the DataFrame to <code>all_results</code>." },
+        SR: { desc: "Writes <code>final_df</code> with prefix <code>reranker_evaluation</code>. The summary groups by all four tag columns, giving one row per reranker config." },
+        C2: { desc: "Mean of each metric per reranker config. Notebook 6: <code>context_precision</code> is the metric a good reranker should improve most." },
+      },
+      code: {
+        EB: `def evaluate_reranker_strategies() -> None:
+    llm_to_test: Anthropic = initialise_llm()
+    embed_model_to_test: HuggingFaceEmbedding = get_embedding_model()
+
+    questions, ground_truths = get_evaluation_data()
+
+    ragas_llm, ragas_embeddings = load_ragas_models()
+
+    index: VectorStoreIndex = get_or_build_index(
+        chunk_size=CHUNK_SIZE,
+        chunk_overlap=CHUNK_OVERLAP,
+        embed_model=embed_model_to_test,
+    )
+
+    all_results: list[pd.DataFrame] = []
+
+    for config in RERANKER_CONFIGS:
+
+        retriever_k, reranker_n = config['retriever_k'], config['reranker_n']
+
+        retriever = index.as_retriever(similarity_top_k=retriever_k)
+
+        reranker = SentenceTransformerRerank(
+            top_n=reranker_n, model=RERANKER_MODEL_NAME,
+        )
+
+        query_engine = RetrieverQueryEngine.from_args(
+            retriever=retriever,
+            node_postprocessors=[reranker],
+            llm=llm_to_test,
+        )
+
+        qa_dataset: Dataset = generate_qa_dataset(
+            query_engine, questions, ground_truths,
+        )
+
+        results_df: pd.DataFrame = evaluate_without_rate_limit(
+            qa_dataset, ragas_llm, ragas_embeddings,
+        )
+
+        results_df['chunk_size'] = CHUNK_SIZE
+        results_df['chunk_overlap'] = CHUNK_OVERLAP
+        results_df['retriever_k'] = retriever_k
+        results_df['reranker_n'] = reranker_n
+
+        all_results.append(results_df)
+
+    final_df: pd.DataFrame = pd.concat(all_results, ignore_index=True)
+
+    save_results(final_df, "reranker_evaluation")`,
+        CFG: `# --- Cross-encoder Model for Reranking ---
+RERANKER_MODEL_NAME: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+
+# --- Configuration for Reranking Evaluation ---
+RERANKER_CONFIGS: list[dict[str, int]] = [
+    {'retriever_k': 10, 'reranker_n': 2},
+    {'retriever_k': 10, 'reranker_n': 5},
+    {'retriever_k': 20, 'reranker_n': 5},
+]`,
+        IDX: `# built once, before the loop: every reranker config shares it
+index: VectorStoreIndex = get_or_build_index(
+    chunk_size=CHUNK_SIZE,        # 1024 (chunking winner)
+    chunk_overlap=CHUNK_OVERLAP,  # 200
+    embed_model=embed_model_to_test,
+)`,
+        RET: `# inside the loop, once per config
+retriever_k, reranker_n = config['retriever_k'], config['reranker_n']
+
+retriever = index.as_retriever(similarity_top_k=retriever_k)  # 10, 10, 20`,
+        RQE: `query_engine = RetrieverQueryEngine.from_args(
+    retriever=retriever,             # fetches retriever_k chunks
+    node_postprocessors=[reranker],  # keeps the best reranker_n
+    llm=llm_to_test,                 # writes the answer from those
+)
+
+# compare with stages 1 and 2:
+# query_engine = index.as_query_engine(similarity_top_k=2, llm=llm_to_test)`,
+        TAG: `# inside the loop, once per config
+results_df['chunk_size'] = CHUNK_SIZE        # 1024
+results_df['chunk_overlap'] = CHUNK_OVERLAP  # 200
+results_df['retriever_k'] = retriever_k      # 10, 10, 20
+results_df['reranker_n'] = reranker_n        # 2, 5, 5
+
+all_results.append(results_df)`,
+      },
+    },
+
+    rewriting: {
+      fn: "evaluate_query_rewriting", nb: "7_rewrite", prefix: "query_rewrite_evaluation", loop: "×2",
+      loopOver: "<code>use_hyde in [False, True]</code>",
+      lead: `What happens when you run <code>python evaluate.py</code> with <code>evaluate_query_rewriting()</code> active (from <code>7_rewrite.ipynb</code>): the best retriever + reranker pipeline answers every question twice, once as-is and once with HyDE, which lets the LLM write a hypothetical answer and searches with that.`,
+      phases: [
+        ["1 · Best pipeline, without and with HyDE", "Builds the retriever + reranker from <code>BEST_RERANKER_STRATEGY</code>. Pass 1 uses it as-is; pass 2 wraps it in a <code>TransformQueryEngine</code> that rewrites the search query with HyDE."],
+        ["2 · Grade both passes", "The judge is loaded once and scores both passes on the same four metrics."],
+        ["3 · Two-row scorecard", "Scores are tagged with all settings plus <code>use_hyde</code>, concatenated and saved. The summary compares <code>use_hyde=False</code> with <code>True</code>."],
+      ],
+      p1Title: "Phase 1 · Without, then with HyDE: answer the questions",
+      p1Grid: "c4",
+      p1: [
+        ...indexNodes(false, true),
+        ["GED", "io", "4;1", F("get_evaluation_data()", "reads EVALUATION_DATA")],
+        ["IDX", "sut store", "1/3;5", F("VectorStoreIndex", "built once")],
+        ["CFG", "io", "3;5", F("BEST_RERANKER_STRATEGY", "retriever_k=10 · reranker_n=2")],
+        ["LLM", "sut", "4;5", F("initialise_llm()", "answers + HyDE guesses")],
+        ["RET", "sut", "1/3;6", F("index.as_retriever()", "fetches 10 chunks"), true],
+        ["RR", "sut", "3;6", F("SentenceTransformerRerank()", "keeps the best 2"), true],
+        ["BQE", "sut", "1/4;7", F("RetrieverQueryEngine.from_args()", "base_query_engine"), true],
+        ["HY", "sut decision", "1/4;8", `This pass uses HyDE?<span class="sub">for use_hyde in [False, True]</span>`, true],
+        ["NOH", "sut", "1/3;9", F("query_engine = base_query_engine", "searches with the question as typed"), true],
+        ["HYD", "sut", "3/5;9", `<span class="fn">HyDEQueryTransform</span><span class="fn">+ TransformQueryEngine</span><span class="sub">searches with a hypothetical answer</span>`, true],
+        ["GQA", "sut", "1/5;10", F("generate_qa_dataset()", "asks every question"), true],
+        ["DS", "io store", "1/5;11", F("Dataset", "question · answer · contexts · ground_truth"), true],
+      ],
+      p1Edges: [["EB","EMB"], ["EB","GED"], ["EB","CFG"], ["EB","LLM"], ...INDEX_EDGES, ["IDX","RET"], ["CFG","RET","retriever_k"], ["CFG","RR","reranker_n"], ["RET","BQE"], ["RR","BQE"], ["LLM","BQE"], ["BQE","HY"], ["HY","NOH","no"], ["HY","HYD","yes"], ["LLM","HYD","writes the guess"], ["NOH","GQA"], ["HYD","GQA"], ["GED","GQA","questions, ground truths","side"], ["GQA","DS"]],
+      p3: saveNodesLoop(["chunk_size", "chunk_overlap", "retriever_k", "reranker_n", "use_hyde"]),
+      p3Edges: SAVE_EDGES_LOOP,
+      note: `Only HyDE is evaluated here. Notebook 7's other rewriter, condensing (<code>CondensePlusContextChatEngine</code>), turns a follow-up plus chat history into a standalone question. The evaluation sends single questions with no history, so there is nothing to condense; you test it by hand in <code>main.py</code> instead.`,
+      watch: ["context_recall"],
+      results: {
+        file: "query_rewrite_evaluation_summary_<timestamp>.csv",
+        params: ["use_hyde"],
+        takeaway: "Over five runs, HyDE's effect is small: context recall rises a little (0.59 → 0.64), answer correctness and context precision don't move, and faithfulness drops (0.92 → 0.85), mostly on the off-topic Germany question (see <i>Per question</i>, faithfulness). A single run can easily show a bigger gain or loss than that. Note that the no-HyDE row is exactly stage 3's 10 → 2 pipeline: its ranges overlap that row's, but its means differ by up to 0.05, again just noise.",
+      },
+      info: {
+        EB: { title: "evaluate_query_rewriting()", desc: "Loads the chatbot models, the questions, one index and the judge. Then, for <code>use_hyde</code> in <code>[False, True]</code>: build retriever, reranker and base engine from <code>BEST_RERANKER_STRATEGY</code>, wrap the engine with HyDE on the second pass, generate the QA dataset, evaluate, tag. Finally concatenates and saves." },
+        CFG: { cat: "io", title: "BEST_RERANKER_STRATEGY", file: C, ret: "dict[str, int]", desc: "The winning reranker config from stage 3, so HyDE is tested on top of your best pipeline so far. You update it by hand after looking at the stage 3 results." },
+        LLM: { desc: "The chatbot's own LLM. It writes the answers, and on the HyDE pass it also writes the hypothetical answer used for the search, so each question costs two calls there." },
+        RET: { cat: "sut", title: "index.as_retriever(similarity_top_k=best_retriever_k)", file: E, ret: "BaseRetriever", desc: "Fetches <code>BEST_RERANKER_STRATEGY['retriever_k']</code> (10) chunks. Rebuilt inside the loop for each pass." },
+        RR: { desc: "Keeps <code>BEST_RERANKER_STRATEGY['reranker_n']</code> (2) chunks, scored against the user's <b>original</b> question, also on the HyDE pass." },
+        BQE: { cat: "sut", title: "RetrieverQueryEngine.from_args(retriever, node_postprocessors, llm)", file: E, ret: "RetrieverQueryEngine", desc: "<code>base_query_engine</code>: the stage 3 pipeline with the best settings. Pass 1 uses it directly; pass 2 wraps it." },
+        HY: { cat: "sut", title: "if use_hyde:", file: E, desc: "The loop runs twice. <code>False</code> gives your best pipeline so far as the reference; <code>True</code> adds HyDE on top, so the two summary rows differ only in query rewriting." },
+        NOH: { cat: "sut", title: "query_engine = base_query_engine", file: E, desc: "No rewriting: the retriever embeds the question exactly as it was typed." },
+        HYD: { cat: "sut", title: "TransformQueryEngine(base_query_engine, query_transform=HyDEQueryTransform(...))", file: E, ret: "TransformQueryEngine", desc: "Before searching, the LLM writes a plausible answer to the question. With <code>include_original=True</code> the retriever embeds both the hypothetical answer and the original question and averages them. The answer text is rich in the words the book uses, which bridges the vocabulary gap (\"sleepy mouse\" vs \"Dormouse\"). The reranker and the final answer still use the original question." },
+        GQA: { desc: "Runs once per pass. On the HyDE pass each question costs two chatbot LLM calls: the hypothetical answer and the real one. <code>contexts</code> holds the chunks the reranker kept." },
+        DS: { desc: "One <code>Dataset</code> per pass. <code>contexts</code> has 2 chunks per question; on the HyDE pass they were found with the hypothetical answer." },
+        EWO: { desc: "Called once per pass. One <code>ragas.evaluate()</code> call over that pass's dataset." },
+        DF: { desc: "One row per question with the four metric scores, for the current pass only." },
+        TAG: { cat: "io", title: "Tag with all settings and use_hyde", file: E, desc: "Adds <code>chunk_size</code>, <code>chunk_overlap</code>, <code>retriever_k</code>, <code>reranker_n</code> and <code>use_hyde</code>, then appends the DataFrame to <code>all_results</code>." },
+        SR: { desc: "Writes <code>final_df</code> with prefix <code>query_rewrite_evaluation</code>. The summary groups by all five tag columns, so it has two rows: with and without HyDE." },
+        C2: { desc: "Two rows to compare. Notebook 7: <code>context_recall</code> is the metric HyDE is designed to improve." },
+      },
+      code: {
+        EB: `def evaluate_query_rewriting() -> None:
+    llm_to_test: Anthropic = initialise_llm()
+    embed_model_to_test: HuggingFaceEmbedding = get_embedding_model()
+
+    questions, ground_truths = get_evaluation_data()
+
+    # Use the best configurations from the config file
+    best_retriever_k: int = BEST_RERANKER_STRATEGY['retriever_k']
+    best_reranker_n: int = BEST_RERANKER_STRATEGY['reranker_n']
+
+    index: VectorStoreIndex = get_or_build_index(
+        chunk_size=CHUNK_SIZE,
+        chunk_overlap=CHUNK_OVERLAP,
+        embed_model=embed_model_to_test,
+    )
+
+    ragas_llm, ragas_embeddings = load_ragas_models()
+
+    all_results: list[pd.DataFrame] = []
+
+    # Test with and without HyDE
+    for use_hyde in [False, True]:
+
+        # Build the base query engine with retriever and reranker
+        retriever = index.as_retriever(
+            similarity_top_k=best_retriever_k,
+        )
+        reranker = SentenceTransformerRerank(
+            top_n=best_reranker_n,
+            model=RERANKER_MODEL_NAME,
+        )
+        base_query_engine = RetrieverQueryEngine.from_args(
+            retriever=retriever,
+            node_postprocessors=[reranker],
+            llm=llm_to_test,
+        )
+
+        if use_hyde:
+            hyde_transform = HyDEQueryTransform(
+                llm=llm_to_test,
+                include_original=True,
+            )
+            query_engine = TransformQueryEngine(
+                base_query_engine,
+                query_transform=hyde_transform,
+            )
+        else:
+            # When not using HyDE, the engine is just the base engine
+            query_engine = base_query_engine
+
+        qa_dataset: Dataset = generate_qa_dataset(
+            query_engine, questions, ground_truths,
+        )
+
+        results_df: pd.DataFrame = evaluate_without_rate_limit(
+            qa_dataset, ragas_llm, ragas_embeddings,
+        )
+
+        results_df['chunk_size'] = CHUNK_SIZE
+        results_df['chunk_overlap'] = CHUNK_OVERLAP
+        results_df['retriever_k'] = best_retriever_k
+        results_df['reranker_n'] = best_reranker_n
+        results_df['use_hyde'] = use_hyde
+        all_results.append(results_df)
+
+    final_df: pd.DataFrame = pd.concat(all_results, ignore_index=True)
+
+    save_results(final_df, "query_rewrite_evaluation")`,
+        CFG: `# evaluation/evaluation_config.py
+# --- Query Rewrite Evaluation ---
+# The 'best' reranker strategy found in the previous evaluation stage.
+# IMPORTANT: You must update this with the values you found to be optimal.
+BEST_RERANKER_STRATEGY: dict[str, int] = {'retriever_k': 10, 'reranker_n': 2}
+
+# evaluation_engine.py
+best_retriever_k: int = BEST_RERANKER_STRATEGY['retriever_k']
+best_reranker_n: int = BEST_RERANKER_STRATEGY['reranker_n']`,
+        IDX: `# built once, before the loop: both passes share it
+index: VectorStoreIndex = get_or_build_index(
+    chunk_size=CHUNK_SIZE,        # 1024 (chunking winner)
+    chunk_overlap=CHUNK_OVERLAP,  # 200
+    embed_model=embed_model_to_test,
+)`,
+        RET: `# inside the loop, once per pass
+retriever = index.as_retriever(
+    similarity_top_k=best_retriever_k,  # 10
+)`,
+        RR: `reranker = SentenceTransformerRerank(
+    top_n=best_reranker_n,       # 2
+    model=RERANKER_MODEL_NAME,   # cross-encoder/ms-marco-MiniLM-L-6-v2
+)`,
+        BQE: `base_query_engine = RetrieverQueryEngine.from_args(
+    retriever=retriever,
+    node_postprocessors=[reranker],
+    llm=llm_to_test,
+)`,
+        HY: `# Test with and without HyDE
+for use_hyde in [False, True]:
+    ...  # build retriever, reranker, base_query_engine
+
+    if use_hyde:
+        ...  # wrap base_query_engine with HyDE
+    else:
+        # When not using HyDE, the engine is just the base engine
+        query_engine = base_query_engine`,
+        NOH: `else:
+    # When not using HyDE, the engine is just the base engine
+    query_engine = base_query_engine`,
+        HYD: `if use_hyde:
+    hyde_transform = HyDEQueryTransform(
+        llm=llm_to_test,
+        include_original=True,
+    )
+    query_engine = TransformQueryEngine(
+        base_query_engine,
+        query_transform=hyde_transform,
+    )
+
+# What one query does now:
+# 1. llm_to_test writes a hypothetical answer to the question
+# 2. the retriever embeds [hypothetical answer, original question]
+#    and searches with their averaged embedding
+# 3. the reranker scores chunks against the original question
+# 4. llm_to_test answers the original question from the kept chunks`,
+        TAG: `# inside the loop, once per pass
+results_df['chunk_size'] = CHUNK_SIZE          # 1024
+results_df['chunk_overlap'] = CHUNK_OVERLAP    # 200
+results_df['retriever_k'] = best_retriever_k   # 10
+results_df['reranker_n'] = best_reranker_n     # 2
+results_df['use_hyde'] = use_hyde              # False, True
+all_results.append(results_df)`,
+      },
+    },
+  };
+
+  // Details and code that follow mechanically from each stage's data
+  for (const [key, S] of Object.entries(STAGES)) {
+    const label = STAGE_FNS.find(([fn]) => fn === S.fn)[1];
+    S.info.RUN = { desc: `Entry point. Imports all four stage functions but runs only one; for this view, <code>${S.fn}()</code> (${label}) is uncommented. The test lab's equivalent of <code>main.py</code>.` };
+    S.info.EB = Object.assign({ cat: "none", file: E, ret: "None" }, S.info.EB);
+    S.info.C1 = Object.assign({ cat: "io", title: `${S.prefix}_detailed_<timestamp>.csv`, file: "evaluation/evaluation_results/",
+      desc: S.loop ? "One row per question per config, with question, answer, contexts, ground truth, the four scores, and the tag columns. Use it to hunt down individual failures." : "One row per question with question, answer, contexts, ground truth, the four scores, and chunk settings. Use it to hunt down individual failures." }, S.info.C1);
+    S.info.C2 = Object.assign({ cat: "io", title: `${S.prefix}_summary_<timestamp>.csv`, file: "evaluation/evaluation_results/" }, S.info.C2);
+    S.code.RUN = evaluatePy(S.fn);
+    S.code.CAT = `final_df: pd.DataFrame = pd.concat(all_results, ignore_index=True)\n\nsave_results(final_df, "${S.prefix}")`;
+    const res = S.results, cfgs = RUNDATA.stages[key], nRuns = RUNDATA.runs.length;
+    const extra = [...(key === "rewriting" ? ["chunk_size", "chunk_overlap", "retriever_k", "reranker_n"] : key === "reranking" ? ["chunk_size", "chunk_overlap"] : []), ...res.params];
+    const fixed = key === "rewriting" ? [1024, 200, 10, 2] : key === "reranking" ? [1024, 200] : [];
+    S.code.C1 = `# evaluation/evaluation_results/${S.prefix}_detailed_<timestamp>.csv
+# one row per question${S.loop ? " per config" : ""}; question 1 shown (run 1 of ${nRuns}, scores rounded)
+${csvHeader(extra)}
+${cfgs.map(c => `"Who is Alice ...","['...', '...']","Alice is ...","Alice is a young girl ...",${c.q[0][0].map(r2).join(",")},${[...fixed, ...c.p].join(",")}\n# ... 5 more rows, one per remaining question`).join("\n")}`;
+    S.code.C2 = `# evaluation/evaluation_results/${res.file}
+# results_df.groupby([${extra.map(c => `'${c}'`).join(", ")}]).mean(numeric_only=True)
+# (run 1 of ${nRuns}, 6 questions, rounded)
+${[...extra, ...METRICS].join(",")}
+${cfgs.map(c => [...fixed, ...c.p, ...runMeans(c)[0].map(r2)].join(",")).join("\n")}`;
+  }
+
+  // ---------- Rendering ----------
+  const flow = document.getElementById("flow");
+  const flowBody = document.getElementById("flowBody");
+  const svg = document.getElementById("edges");
+  const panel = document.getElementById("details");
+  const NS = "http://www.w3.org/2000/svg";
+  const esc = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  let S = STAGES.baseline, EDGES = [], labels = [];
+  const info = id => Object.assign({}, BASE_INFO[id], S.info[id]);
+  const code = id => S.code[id] ?? BASE_CODE[id];
+
+  const EMPTY_PANEL = `<button class="close" id="closeDetails" aria-label="Close">×</button><div class="empty">Select a box in the flowchart to see where it lives and what it does.</div>`;
+
+  // Every stage's version of a text in one grid cell; only the current one is visible (see .stack)
+  const stack = (versions, wrap = h => h) => versions.map((h, i) => {
+    const on = Object.values(STAGES)[i] === S;
+    return `<div class="layer${on ? " on" : ""}"${on ? "" : ' aria-hidden="true"'}>${wrap(h)}</div>`;
+  }).join("");
+  const infoFor = (st, id) => Object.assign({}, BASE_INFO[id], st.info[id]);
+
+  function buildFlow(st) {
+    const loop = !!st.loop;
+    flowBody.innerHTML =
+      `<div class="top">${node(st, ["RUN", "pill", "1;1", F("python evaluate.py")])}${node(st, ["EB", "", "1;2", F(st.fn + "()", loop ? "orchestrates the loop" : "orchestrates every step")])}</div>` +
+      phase(st, st.p1Title, st.p1Grid, st.p1) +
+      phase(st, "Phase 2 · Ragas judge grades the answers", "c2", judgeNodes(loop)) +
+      phase(st, loop ? "Phase 3 · Collect every config, save one scorecard" : "Phase 3 · Save the scorecard", "c2", st.p3);
+    flowBody.querySelectorAll(".top .node").forEach(n => { n.style.gridColumn = ""; n.style.gridRow = ""; });
+  }
+
+  // Height of each phase box in its tallest stage, so every stage's flowchart is equally tall
+  let phaseMin = null;
+  function measurePhases() {
+    phaseMin = [0, 0, 0];
+    for (const st of Object.values(STAGES)) {
+      buildFlow(st);
+      flowBody.querySelectorAll(".phase").forEach((p, i) => { phaseMin[i] = Math.max(phaseMin[i], Math.ceil(p.getBoundingClientRect().height)); });
+    }
+  }
+
+  function renderStage(key) {
+    S = STAGES[key];
+    const loop = !!S.loop;
+    document.querySelectorAll("#tabs button").forEach(b => b.setAttribute("aria-selected", String(b.dataset.stage === key)));
+    document.querySelectorAll("#compare [data-stage]").forEach(th => th.classList.toggle("cur", th.dataset.stage === key));
+    const col = [...document.querySelectorAll("#compare thead th")].findIndex(th => th.dataset.stage === key);
+    document.querySelectorAll("#compare tbody tr").forEach(tr => [...tr.cells].forEach((c, i) => c.classList.toggle("cur", i === col)));
+
+    const all = Object.values(STAGES);
+    document.getElementById("lead").innerHTML = stack(all.map(st => st.lead));
+    document.getElementById("phases").innerHTML = S.phases.map((_, c) =>
+      `<div class="phase-card stack">${stack(all.map(st => st.phases[c]), ([b, s]) => `<b>${b}</b><span>${s}</span>`)}</div>`).join("");
+    document.getElementById("stageNote").innerHTML = stack(all.map(st => st.note));
+    document.getElementById("loopHint").innerHTML = stack(all.map(st => st.loop
+      ? `<span class="loop-badge">↻ ${st.loop}</span>marks steps that run once per entry in ${st.loopOver}. Everything else runs once.`
+      : "No loop in this stage: every step runs once, for the single configuration in <code>src/config.py</code>."));
+    document.getElementById("hydeSwitch").classList.toggle("off", key !== "rewriting");
+
+    if (!phaseMin) measurePhases();
+    buildFlow(S);
+    flowBody.querySelectorAll(".phase").forEach((p, i) => { p.style.minHeight = phaseMin[i] + "px"; });
+    EDGES = [["RUN","EB"], ...S.p1Edges, ...judgeEdges(loop), ...S.p3Edges];
+
+    renderResults();
+    renderHeat();
+    renderMetricsWatch();
+    document.getElementById("outputs").innerHTML = stack(all.map(st => `<ul class="outputs">
+      <li><b><code>${st.prefix}_detailed_&lt;timestamp&gt;.csv</code></b>: ${infoFor(st, "C1").desc}</li>
+      <li><b><code>${st.prefix}_summary_&lt;timestamp&gt;.csv</code></b>: ${infoFor(st, "C2").desc}</li></ul>`));
+
+    state.hyde = "all";
+    document.querySelectorAll('[data-switch="hyde"] button').forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === "all")));
+    panel.innerHTML = EMPTY_PANEL;
+    panel.classList.remove("open");
+    draw();
+  }
+
+  // Config columns shared by every stage, so rows from different stages line up
+  const STAGE_LABEL = { baseline: "1 · Baseline", chunking: "2 · Chunking", reranking: "3 · Reranking", rewriting: "4 · Query rewriting" };
+  const configCells = (key, p) => ({
+    baseline: ["512 / 50", "top 2", "no"],
+    chunking: [`${p[0]} / ${p[1]}`, "top 2", "no"],
+    reranking: ["1024 / 200", `${p[0]} → rerank → ${p[1]}`, "no"],
+    rewriting: ["1024 / 200", "10 → rerank → 2", p[0] === "True" ? "yes" : "no"],
+  })[key];
+
+  function renderResults() {
+    // Overall winner per metric across all nine rows, compared after rounding
+    const statsOf = key => RUNDATA.stages[key].map(c => [c.p, runStats(c)]);
+    const n = RUNDATA.runs.length;
+    document.getElementById("resultsHint").innerHTML = `All nine configurations, each run ${n} times with the 6 questions in <code>EVALUATION_DATA</code> active (the <code>*_summary_&lt;timestamp&gt;.csv</code> files of ${n} full runs). The large number is the mean over the ${n} runs; the small gray range underneath is the lowest and highest of the ${n} runs. When two configs' ranges overlap a lot, their difference may be noise from the LLMs. The current stage's rows are highlighted, with its best mean per metric in green. The best mean per metric across all stages is <b>bold and underlined</b>. Click any row to switch to its stage.`;
+    const globalBest = METRICS.map((_, j) => Object.keys(STAGES).flatMap(key => statsOf(key).map(row => r2(row[1][j].mean)))
+      .reduce((a, b) => (+b > +a ? b : a)));
+    document.getElementById("results").innerHTML =
+      `<thead><tr><th>Stage</th><th>Chunks</th><th>Retrieval</th><th>HyDE</th>${METRICS.map(m =>
+        `<th class="num">${m}<span class="watch-tag${S.watch.includes(m) ? "" : " off"}">watch</span></th>`).join("")}</tr></thead>` +
+      Object.entries(STAGES).map(([key, st]) => {
+        const rows = statsOf(key), cur = st === S;
+        // Best displayed value per metric within the current stage; null when every row ties.
+        // Compared after rounding, so values that look equal are highlighted together.
+        const best = rows[0][1].map((_, j) => {
+          const col = rows.map(row => r2(row[1][j].mean));
+          return cur && new Set(col).size > 1 ? col.reduce((a, b) => (+b > +a ? b : a)) : null;
+        });
+        return `<tbody data-stage="${key}"${cur ? ' class="cur"' : ""}>` + rows.map(([p, m], i) =>
+          `<tr>${i === 0 ? `<td class="stage" rowspan="${rows.length}">${STAGE_LABEL[key]}</td>` : ""}` +
+          configCells(key, p).map(v => `<td>${v}</td>`).join("") +
+          m.map((v, j) => `<td class="num${r2(v.mean) === best[j] ? " sbest" : ""}${r2(v.mean) === globalBest[j] ? " gbest" : ""}"><span>${r2(v.mean)}</span><small class="rng">${r2(v.min)}–${r2(v.max)}</small></td>`).join("") + "</tr>").join("") + "</tbody>";
+      }).join("");
+    const all = Object.values(STAGES);
+    document.getElementById("resultsTakeaway").innerHTML = all.map(st =>
+      `<div class="layer${st === S ? " on" : ""}"${st === S ? "" : ' aria-hidden="true"'}>${st.results.takeaway}</div>`).join("");
+  }
+
+  // Per-question heatmap: one sequential blue ramp; in dark mode low scores recede toward the dark surface
+  const RAMP = ["#cde2fb", "#b7d3f6", "#9ec5f4", "#86b6ef", "#6da7ec", "#5598e7", "#3987e5", "#2a78d6", "#256abf", "#1c5cab", "#184f95", "#104281", "#0d366b"];
+  const QSHORT = [["Who is Alice", "Alice and her sister"], ["White Rabbit", "The White Rabbit's pocket"], ["written on the bottle", "The DRINK ME bottle"],
+                  ["Caterpillar", "The Caterpillar"], ["capital of Germany", "Capital of Germany (off-topic)"], ["Dormouse in the teapot", "The Dormouse in the teapot"]];
+  const HEAT_CFG = { baseline: () => "512/50", chunking: p => `${p[0]}/${p[1]}`, reranking: p => `${p[0]}→${p[1]}`, rewriting: p => p[0] === "True" ? "HyDE" : "no HyDE" };
+  const isDark = () => { const t = document.documentElement.dataset.theme; return t ? t === "dark" : matchMedia("(prefers-color-scheme: dark)").matches; };
+  const rampIndex = v => { const i = Math.round(v * (RAMP.length - 1)); return isDark() ? RAMP.length - 1 - i : i; };
+  let heatMetric = 1;
+  function renderHeat() {
+    const keys = Object.keys(STAGES);
+    const head1 = keys.map(k => `<th class="stg${STAGES[k] === S ? " cur" : ""}" colspan="${RUNDATA.stages[k].length}" data-stage="${k}">${STAGE_LABEL[k]}</th>`).join("");
+    const head2 = keys.flatMap(k => RUNDATA.stages[k].map(c => `<th class="cfg${STAGES[k] === S ? " cur" : ""}">${HEAT_CFG[k](c.p)}</th>`)).join("");
+    const body = RUNDATA.questions.map((qt, qi) => {
+      const short = (QSHORT.find(([k]) => qt.includes(k)) || [, qt.slice(0, 30)])[1];
+      return `<tr><th title="${esc(qt)}">${short}</th>` + keys.flatMap(k => RUNDATA.stages[k].map((c, ci, arr) => {
+        const v = mean(c.q[qi].map(r => r[heatMetric]));
+        const cls = STAGES[k] === S ? ` class="cur${ci === 0 ? " cl" : ""}${ci === arr.length - 1 ? " cr" : ""}${qi === 0 ? " ct" : ""}${qi === RUNDATA.questions.length - 1 ? " cb" : ""}"` : "";
+        if (v == null) return `<td${cls} data-k="${k}" data-c="${ci}" data-q="${qi}">–</td>`;
+        const idx = rampIndex(v);
+        return `<td${cls} style="background:${RAMP[idx]};color:${idx >= 6 ? "#ffffff" : "#0b0b0b"}" data-k="${k}" data-c="${ci}" data-q="${qi}">${r2(v)}</td>`;
+      })).join("") + "</tr>";
+    }).join("");
+    document.getElementById("heat").innerHTML = `<thead><tr><th rowspan="2"></th>${head1}</tr><tr>${head2}</tr></thead><tbody>${body}</tbody>`;
+    const ramp = isDark() ? [...RAMP].reverse() : RAMP;
+    document.getElementById("heatLegend").style.background = `linear-gradient(90deg, ${ramp.join(", ")})`;
+  }
+
+  function renderMetricsWatch() {
+    const names = { faithfulness: "Faithfulness", answer_correctness: "AnswerCorrectness", context_precision: "ContextPrecision", context_recall: "ContextRecall" };
+    document.querySelectorAll("#metrics tbody tr").forEach(tr => {
+      const on = S.watch.includes(tr.dataset.metric);
+      tr.classList.toggle("watch", on);
+      tr.cells[0].innerHTML = `<b>${names[tr.dataset.metric]}</b><span class="watch-tag${on ? "" : " off"}">watch</span>`;
+    });
+    document.getElementById("metricsHint").innerHTML = stack(Object.values(STAGES).map(st =>
+      "Hover a metric to see the columns it needs; hover a column header to see which metrics depend on it." +
+      (st.watch.length ? ` In this stage, the notebook says to watch ${st.watch.map(m => `<code>${m}</code>`).join(" and ")}.` : " The baseline is the reference, so all four metrics matter equally here.")));
+  }
+
+  function box(id) {
+    const r = document.getElementById(id).getBoundingClientRect();
+    const f = flow.getBoundingClientRect();
+    return { l: r.left - f.left, r: r.right - f.left, t: r.top - f.top, b: r.bottom - f.top, cx: (r.left + r.right) / 2 - f.left, cy: (r.top + r.bottom) / 2 - f.top };
+  }
+
+  function draw() {
+    svg.querySelectorAll("g.edge").forEach(g => g.remove());
+    labels.forEach(l => l.remove()); labels = [];
+    for (const [from, to, label, mode] of EDGES) {
+      const a = box(from), b = box(to);
+      let d, lx, ly, el;
+      if (label) {
+        el = document.createElement("div");
+        el.className = "edge-label" + (mode === "side" ? " side" : ""); el.textContent = label;
+        el.dataset.from = from; el.dataset.to = to;
+        flow.appendChild(el); labels.push(el);
+      }
+      if (mode === "side") {
+        const sideX = flow.clientWidth - 28;
+        const sy = a.cy, ty = b.cy, r = 14;
+        d = `M${a.r},${sy} H${sideX - r} Q${sideX},${sy} ${sideX},${sy + r} V${ty - r} Q${sideX},${ty} ${sideX - r},${ty} H${b.r}`;
+        lx = sideX; ly = (sy + ty) / 2;
+      } else {
+        const x0 = a.cx, y0 = a.b, x1 = b.cx, y1 = b.t, k = Math.max(18, (y1 - y0) / 2);
+        d = `M${x0},${y0} C${x0},${y0 + k} ${x1},${y1 - k} ${x1},${y1}`;
+        lx = (x0 + 3 * x0 + 3 * x1 + x1) / 8; ly = (y0 + 3 * (y0 + k) + 3 * (y1 - k) + y1) / 8;
+      }
+      const g = document.createElementNS(NS, "g");
+      g.setAttribute("class", "edge"); g.dataset.from = from; g.dataset.to = to;
+      g.style.transition = "opacity .2s";
+      const p = document.createElementNS(NS, "path");
+      p.setAttribute("d", d); p.setAttribute("fill", "none");
+      p.setAttribute("stroke-width", "2"); p.style.stroke = "var(--edge)";
+      p.setAttribute("marker-end", "url(#arrow)");
+      g.appendChild(p); svg.appendChild(g);
+      if (el) { el.style.left = lx + "px"; el.style.top = ly + "px"; }
+    }
+    applyDim();
+  }
+
+  // Highlighting: category filter and branch switches
+  const state = { cat: null, cached: "all", rate: "all", hyde: "all" };
+  const offBranch = () => {
+    const off = new Set();
+    if (state.cached === "yes") off.add("BUILD");
+    if (state.cached === "no") off.add("LOAD");
+    if (state.rate === "yes") off.add("EWO");
+    if (state.rate === "no") off.add("EWR");
+    if (state.hyde === "yes") off.add("NOH");
+    if (state.hyde === "no") off.add("HYD");
+    return off;
+  };
+  function applyDim() {
+    const off = offBranch();
+    const nodeDim = id => off.has(id) || (state.cat && info(id).cat !== state.cat);
+    flowBody.querySelectorAll(".node").forEach(n => n.classList.toggle("dim", nodeDim(n.id)));
+    const edgeDim = (f, t) => off.has(f) || off.has(t) || (state.cat && (info(f).cat !== state.cat || info(t).cat !== state.cat));
+    svg.querySelectorAll("g.edge").forEach(g => g.classList.toggle("dim", edgeDim(g.dataset.from, g.dataset.to)));
+    labels.forEach(l => l.classList.toggle("dim", edgeDim(l.dataset.from, l.dataset.to)));
+  }
+  document.getElementById("legend").addEventListener("click", e => {
+    const chip = e.target.closest(".chip"); if (!chip) return;
+    state.cat = state.cat === chip.dataset.cat ? null : chip.dataset.cat;
+    document.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", String(c.dataset.cat === state.cat)));
+    applyDim();
+  });
+  document.querySelectorAll(".seg[data-switch]").forEach(seg => seg.addEventListener("click", e => {
+    const btn = e.target.closest("button"); if (!btn) return;
+    state[seg.dataset.switch] = btn.dataset.v;
+    seg.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b === btn)));
+    applyDim();
+  }));
+
+  // Minimal Python highlighter: comments, strings, keywords
+  const PY_KW = /\b(def|return|if|else|for|in|not|import|from|as|raise|None|True|False)\b/g;
+  function highlight(src) {
+    return src.split("\n").map(line => {
+      let out = "", rest = line;
+      const re = /("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|(#.*$)/;
+      let m;
+      while ((m = rest.match(re))) {
+        out += esc(rest.slice(0, m.index)).replace(PY_KW, '<span class="t-k">$1</span>');
+        out += m[1] ? `<span class="t-s">${esc(m[1])}</span>` : `<span class="t-c">${esc(m[2])}</span>`;
+        rest = rest.slice(m.index + m[0].length);
+        if (m[2]) break;
+      }
+      return out + esc(rest).replace(PY_KW, '<span class="t-k">$1</span>');
+    }).join("\n");
+  }
+
+  // Details panel
+  function select(id) {
+    const i = info(id); if (!i.title) return;
+    flowBody.querySelectorAll(".node.selected").forEach(n => n.classList.remove("selected"));
+    document.getElementById(id).classList.add("selected");
+    const [catName, color] = CAT[i.cat];
+    const src = code(id);
+    panel.innerHTML = `<button class="close" id="closeDetails" aria-label="Close">×</button>
+      <h3>${esc(i.title)}</h3><span class="tag" style="background:${color}">${catName}</span>
+      <dl><dt>File</dt><dd><code>${esc(i.file)}</code></dd>
+      ${i.ret ? `<dt>Returns</dt><dd><code>${esc(i.ret)}</code></dd>` : ""}
+      <dt>What it does</dt><dd>${i.desc}</dd>
+      ${src ? `<dt>Code</dt><dd class="code-dd"><pre class="code">${highlight(src)}</pre></dd>` : ""}</dl>`;
+    panel.classList.add("open");
+  }
+  flow.addEventListener("click", e => { const n = e.target.closest(".node"); if (n) select(n.id); });
+  flow.addEventListener("keydown", e => {
+    if ((e.key === "Enter" || e.key === " ") && e.target.classList.contains("node")) { e.preventDefault(); select(e.target.id); }
+  });
+  panel.addEventListener("click", e => {
+    if (e.target.id === "closeDetails") {
+      panel.classList.remove("open");
+      flowBody.querySelectorAll(".node.selected").forEach(n => n.classList.remove("selected"));
+    }
+  });
+
+  // Stage switching: tabs, comparison table headers, URL hash
+  const go = key => { if (STAGES[key]) { history.replaceState(null, "", "#" + key); renderStage(key); } };
+  document.getElementById("tabs").addEventListener("click", e => { const b = e.target.closest("button"); if (b) go(b.dataset.stage); });
+  document.querySelectorAll("#compare th.stage-col").forEach(th => th.addEventListener("click", () => go(th.dataset.stage)));
+  document.getElementById("results").addEventListener("click", e => { const tb = e.target.closest("tbody"); if (tb) go(tb.dataset.stage); });
+  document.getElementById("heatMetric").addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    heatMetric = +b.dataset.m;
+    document.querySelectorAll("#heatMetric button").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+    renderHeat();
+  });
+  const heat = document.getElementById("heat"), tip = document.getElementById("heatTip");
+  function showTip(td, x, y) {
+    const k = td.dataset.k, c = RUNDATA.stages[k][+td.dataset.c], q = c.q[+td.dataset.q];
+    const vals = q.map(r => r[heatMetric]);
+    tip.innerHTML = `<b>${esc(RUNDATA.questions[+td.dataset.q])}</b><br><span class="muted">${STAGE_LABEL[k]} · ${HEAT_CFG[k](c.p)}</span><br>` +
+      `${METRICS[heatMetric]}: mean <b>${r2(mean(vals))}</b><br><span class="muted">${vals.length} runs: ${vals.map(r2).join(", ")}</span>`;
+    tip.hidden = false;
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    tip.style.left = Math.max(8, Math.min(x + 14, innerWidth - w - 8)) + "px";
+    tip.style.top = (y + 14 + h > innerHeight ? y - h - 10 : y + 14) + "px";
+  }
+  heat.addEventListener("mousemove", e => {
+    const td = e.target.closest("td[data-k]");
+    if (td) showTip(td, e.clientX, e.clientY); else tip.hidden = true;
+  });
+  heat.addEventListener("mouseleave", () => { tip.hidden = true; });
+  // Touch screens have no hover: a tap shows the same box, a tap elsewhere or a scroll hides it
+  heat.addEventListener("click", e => {
+    const th = e.target.closest("th.stg"); if (th) { go(th.dataset.stage); return; }
+    const td = e.target.closest("td[data-k]"); if (!td) return;
+    const r = td.getBoundingClientRect();
+    showTip(td, r.left + r.width / 2, r.bottom - 10);
+  });
+  document.addEventListener("click", e => { if (!e.target.closest("#heat")) tip.hidden = true; });
+  window.addEventListener("scroll", () => { tip.hidden = true; }, { passive: true });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", renderHeat);
+  window.addEventListener("hashchange", () => { const k = location.hash.slice(1); if (STAGES[k] && STAGES[k] !== S) renderStage(k); });
+
+  // Metrics table cross-highlighting
+  const mt = document.getElementById("metrics");
+  const clearHl = () => mt.querySelectorAll(".hl").forEach(c => c.classList.remove("hl"));
+  mt.querySelectorAll("tbody tr").forEach(tr => {
+    tr.addEventListener("mouseenter", () => {
+      clearHl();
+      [...tr.cells].forEach((td, i) => { if (td.classList.contains("dot") || i === 0) td.classList.add("hl"); });
+      [...tr.cells].forEach((td, i) => { if (td.classList.contains("dot")) mt.tHead.rows[0].cells[i].classList.add("hl"); });
+    });
+    tr.addEventListener("mouseleave", clearHl);
+  });
+  mt.querySelectorAll("th.col").forEach(th => {
+    th.addEventListener("mouseenter", () => {
+      clearHl(); th.classList.add("hl");
+      const c = +th.dataset.col;
+      mt.querySelectorAll("tbody tr").forEach(tr => { if (tr.cells[c].classList.contains("dot")) [...tr.cells].forEach(td => td.classList.add("hl")); });
+    });
+    th.addEventListener("mouseleave", clearHl);
+  });
+
+  renderStage(STAGES[location.hash.slice(1)] ? location.hash.slice(1) : "baseline");
+  new ResizeObserver(draw).observe(flow);
+  if (document.fonts) document.fonts.ready.then(() => { measurePhases(); renderStage(Object.keys(STAGES).find(k => STAGES[k] === S)); });
+})();
+</script>
+</body>
+</html>
