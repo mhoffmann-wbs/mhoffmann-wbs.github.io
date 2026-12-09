@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Markus Hoffmann · Learning Tools</title>
-<meta name="description" content="Interactive learning tools, exam preparation apps and small teaching projects for Data Science, Python, Cloud, Linux and AI.">
+<meta name="description" content="Interactive learning tools, exam preparation apps and classroom tools for Data Science, Python, Cloud, Linux and AI.">
 <style>
   :root {
     --bg: #f7f7f5; --surface: #ffffff; --surface-2: #f0f0ec; --text: #1d1d1f; --muted: #5f6368;
@@ -75,7 +75,7 @@
   <header>
     <p class="eyebrow">Markus Hoffmann · WBS Coding School</p>
     <h1>Interactive learning tools</h1>
-    <p class="lead">Hands-on apps, exam prep and small teaching projects for Data Science, Python, Cloud, Linux and AI. They're built to make technical concepts click through practice, visualization and gamification.</p>
+    <p class="lead">Hands-on apps, exam prep and classroom tools for Data Science, Python, Cloud, Linux and AI. They're built to make technical concepts click through practice, visualization and gamification.</p>
   </header>
 
   <section>
@@ -96,8 +96,8 @@
 
   <section class="projects">
     <div class="section-head">
-      <h2>Course projects</h2>
-      <p>Small, focused explainers used in class</p>
+      <h2>Classroom tools</h2>
+      <p>Used alongside teaching in class</p>
     </div>
     <div class="grid" id="project-list"></div>
   </section>
@@ -110,9 +110,11 @@
 </div>
 
 <script>
-  // Small projects living in this repo. To add one: create <folder>/index.html and add a line here.
+  // Classroom tools. Either a folder in this repo (path: "<folder>/", with <folder>/index.html)
+  // or a separate repo with its own GitHub Pages site (repo: "<name>").
   const PROJECTS = [
-    { path: "rag-eval-flow/", title: "RAG Evaluation Flow", desc: "Step through how a retrieval-augmented generation system is evaluated, from test questions through the system under test to an LLM judge and the final scores." },
+    { path: "rag-eval-flow/", title: "⚖️ RAG Evaluation Flow", desc: "Step through how a retrieval-augmented generation system is evaluated, from test questions through the system under test to an LLM judge and the final scores." },
+    { repo: "PracticeHub", title: "🏋️ PracticeHub", desc: "A practice platform for classes: self-paced, timed and live quizzes with game modes, flashcards with spaced repetition, SQL and Python warmups in the browser, assignments, and an instructor dashboard." },
   ];
 
   const GH = "https://github.com/mhoffmann-wbs/";
@@ -133,6 +135,7 @@
     { repo: "CCDV-F_prep", cert: "Claude Certified Developer – Foundations (CCDV-F)", certUrl: "https://anthropic-partners.skilljar.com/claude-certified-developer-foundations-certification", desc: "Claude API, prompt engineering, agents & workflows" },
     { repo: "CLF-C02_prep", cert: "AWS Certified Cloud Practitioner (CLF-C02)", certUrl: "https://docs.aws.amazon.com/aws-certification/latest/cloud-practitioner-02/cloud-practitioner-02.html", desc: "Cloud concepts, security, AWS core services & billing" },
     { repo: "AIF-C01_prep", cert: "AWS Certified AI Practitioner (AIF-C01)", certUrl: "https://docs.aws.amazon.com/aws-certification/latest/ai-practitioner-01", desc: "AI/ML fundamentals, generative AI & AWS AI services" },
+    { repo: "SAA-C03_prep", cert: "AWS Certified Solutions Architect – Associate (SAA-C03)", certUrl: "https://aws.amazon.com/certification/certified-solutions-architect-associate/", desc: "Resilient, high-performing, secure & cost-optimized architectures on AWS" },
     { repo: "LE-010_prep", cert: "LPI Linux Essentials (010-200)", certUrl: "https://www.lpi.org/our-certifications/linux-essentials-overview/", desc: "Linux basics, command line, files & permissions, with a real Linux terminal in the browser" },
   ];
 
@@ -143,13 +146,17 @@
     el.innerHTML = items.length ? items.map(card).join("") : '<p class="empty">Nothing here yet.</p>';
   }
 
-  render("project-list", PROJECTS, p => `
+  render("project-list", PROJECTS, p => {
+    const url = p.repo ? PAGES + p.repo + "/" : esc(p.path);
+    const src = p.repo ? GH + p.repo : SRC + esc(p.path);
+    return `
     <div class="card">
-      <span class="tag project">Course project</span>
-      <h3><a href="${esc(p.path)}">${esc(p.title)}</a></h3>
+      <span class="tag project">Classroom</span>
+      <h3><a href="${url}">${esc(p.title)}</a></h3>
       <p>${esc(p.desc)}</p>
-      <div class="meta"><a href="${esc(p.path)}">Open app ↗</a><a href="${SRC + esc(p.path)}">Repository</a></div>
-    </div>`);
+      <div class="meta"><a href="${url}">Open app ↗</a><a href="${src}">Repository</a></div>
+    </div>`;
+  });
 
   render("app-list", APPS, a => `
     <div class="card">
